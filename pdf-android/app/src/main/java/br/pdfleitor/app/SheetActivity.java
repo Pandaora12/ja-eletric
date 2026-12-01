@@ -27,7 +27,7 @@ public class SheetActivity extends Activity {
     private SheetView sheetView;
     private TextView titleView, subtitleView;
     private LinearLayout tabs, bottomBar, topBar;
-    private View loading;
+    private Opening opening;
     private FrameLayout root;
     private Sheets.Book book;
     private Uri srcUri;
@@ -63,13 +63,16 @@ public class SheetActivity extends Activity {
             @Override
             public void run() {
                 try {
+                    step("Lendo o arquivo…");
                     byte[] data = Files.read(SheetActivity.this, srcUri);
                     if (Format.isLegacyOffice(data)) {
                         throw new UnsupportedOperationException("Planilhas .xls do Excel 97-2003 usam um formato antigo que não é suportado. "
                                 + "Salve como .xlsx e abra novamente.");
                     }
                     Format f = DocRender.detect(SheetActivity.this, srcUri, name, data);
+                    step("Montando as abas e células…");
                     final Sheets.Book b = SheetRender.read(data, f, name);
+                    step("Calculando o layout…");
                     final long size = data.length;
                     runOnUiThread(new Runnable() {
                         @Override
@@ -81,9 +84,10 @@ public class SheetActivity extends Activity {
                                 e.pages = b.sheets.size();
                                 History.update(SheetActivity.this, e);
                             }
-                            loading.setVisibility(View.GONE);
                             buildTabs();
                             show(0);
+                            opening.finish(null);
+                            topBar.animate().translationY(0).setDuration(600).setStartDelay(60).setInterpolator(Ui.EASE).start();
                         }
                     });
                 } catch (final Throwable t) {
@@ -163,16 +167,25 @@ public class SheetActivity extends Activity {
         root.addView(bottomBar, blp);
         bottomBar.setVisibility(View.GONE);
 
-        LinearLayout lb = new LinearLayout(this);
-        lb.setOrientation(LinearLayout.VERTICAL);
-        lb.setGravity(Gravity.CENTER);
-        lb.addView(Ui.display(this, "Abrindo…", 30));
-        lb.addView(new Widgets.LineLoader(this), Ui.lpMargins(Ui.dp(this, 140), Ui.dp(this, 3), 0, Ui.dp(this, 18), 0, 0));
-        root.addView(lb, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        loading = lb;
+        long size = -1;
+        try {
+            if (srcUri != null) size = "file".equals(srcUri.getScheme()) ? new java.io.File(srcUri.getPath()).length() : Files.size(this, srcUri);
+        } catch (Exception ignored) {
+        }
+        opening = new Opening(this, name, size);
+        opening.set(0.22f);
+        root.addView(opening, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         topBar.setTranslationY(-Ui.dp(this, 100));
-        topBar.animate().translationY(0).setDuration(600).setStartDelay(100).setInterpolator(Ui.EASE).start();
+    }
+
+    private void step(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (opening != null) opening.step(msg);
+            }
+        });
     }
 
     private void buildTabs() {
@@ -215,12 +228,15 @@ public class SheetActivity extends Activity {
 
     private void menu() {
         if (srcUri == null) return;
-        Ui.menu(this, name, new String[]{"Converter", "Compartilhar", "Abrir em outro app", "Informações"}, new Ui.MenuCallback() {
+        Ui.menu(this, name, new String[]{"Baixar", "Converter", "Compartilhar", "Abrir em outro app", "Informações"}, new Ui.MenuCallback() {
             @Override
             public void onItem(int id) {
                 Uri share = "file".equals(srcUri.getScheme()) ? Files.shareUri(SheetActivity.this, new File(srcUri.getPath())) : srcUri;
                 String mime = Files.mimeOf(name);
-                switch (id) {
+                switch (id - 1) {
+                    case 0:
+                        Download.start(SheetActivity.this, srcUri, name, mime);
+                        break;
                     case 1: {
                         Intent i = new Intent(SheetActivity.this, MainActivity.class);
                         i.setAction(MainActivity.ACTION_CONVERT);
@@ -263,7 +279,8 @@ public class SheetActivity extends Activity {
     }
 
     private void error(String msg) {
-        loading.setVisibility(View.GONE);
+        if (opening != null) opening.setVisibility(View.GONE);
+        topBar.setTranslationY(0);
         subtitleView.setText("ERRO");
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -287,5 +304,11 @@ public class SheetActivity extends Activity {
         box.setBackgroundColor(Ui.BG);
         root.addView(box, new FrameLayout.LayoutParams(-1, -1));
         topBar.bringToFront();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        Download.onResult(this, req, res, data);
     }
 }

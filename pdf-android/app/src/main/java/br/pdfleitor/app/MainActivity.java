@@ -159,6 +159,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (Download.onResult(this, req, res, data)) return;
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_OPEN_PDF) pdfPage.onPicked(data);
         else if (req == REQ_PICK_CONVERT) convertPage.onPicked(data);

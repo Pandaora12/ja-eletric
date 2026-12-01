@@ -37,8 +37,6 @@ public class ViewerActivity extends Activity {
     private LinearLayout topBar, bottomBar;
     private TextView titleView, subtitleView, pageChip;
     private SeekBar seek;
-    private View loading;
-    private LinearLayout loadingBox;
     private FrameLayout root;
     private boolean barsVisible = true;
     private String storedUri, name;
@@ -46,7 +44,7 @@ public class ViewerActivity extends Activity {
     /** Arquivo original (o que é compartilhado/convertido); openUri pode ser a versão paginada. */
     private Uri srcUri;
     private Format srcFormat = Format.PDF;
-    private TextView loadingText;
+    private Opening opening;
     private History.Entry entry;
     private PdfText textIndex;
     private boolean seeking;
@@ -76,6 +74,8 @@ public class ViewerActivity extends Activity {
             return;
         }
         name = getIntent().getStringExtra(EXTRA_NAME);
+        if (name == null) name = Files.displayName(this, uri);
+        showOpening(uri);
         boolean internal = getIntent().getBooleanExtra(EXTRA_INTERNAL, false);
         if (internal) {
             if (name == null) name = Files.displayName(this, uri);
@@ -120,8 +120,16 @@ public class ViewerActivity extends Activity {
             @Override
             public void run() {
                 try {
+                    step("Identificando o formato…");
                     byte[] head = readHead(uri);
                     final Format f = DocRender.detect(ViewerActivity.this, uri, name, head);
+                    final long size = "file".equals(uri.getScheme()) ? new File(uri.getPath()).length() : Files.size(ViewerActivity.this, uri);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (opening != null) opening.setType(f, br.pdfleitor.core.Util.extension(name), size);
+                        }
+                    });
                     if (f == null && Format.isLegacyOffice(head)) {
                         throw new UnsupportedOperationException("Arquivos do Office 97-2003 (.doc, .xls, .ppt) usam um formato antigo "
                                 + "que não é suportado. Abra no Office/WPS e salve como .docx, .xlsx ou .pptx.");
@@ -129,6 +137,7 @@ public class ViewerActivity extends Activity {
                     if (f == null) throw new UnsupportedOperationException("Formato de arquivo não reconhecido.");
                     srcFormat = f;
                     if (f == Format.PDF) {
+                        step("Abrindo o PDF…");
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
@@ -152,18 +161,15 @@ public class ViewerActivity extends Activity {
                         throw new UnsupportedOperationException("Este tipo de arquivo (" + f.label + ") não tem leitor. "
                                 + "Use a aba Converter se quiser transformá-lo.");
                     }
+                    step("Lendo o arquivo…");
                     byte[] data = Files.read(ViewerActivity.this, uri);
                     final File pdf = DocRender.toPdf(ViewerActivity.this, data, f, name, new DocRender.Progress() {
                         @Override
                         public void onProgress(final String msg) {
-                            runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (loadingText != null) loadingText.setText(msg);
-                                }
-                            });
+                            step(msg);
                         }
                     });
+                    step("Preparando a leitura…");
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
@@ -208,7 +214,8 @@ public class ViewerActivity extends Activity {
                     return;
                 }
                 doc = d;
-                loading.setVisibility(View.GONE);
+                if (opening != null) opening.finish(null);
+                showBars();
                 int startPage = 0;
                 if (storedUri != null) {
                     long size = "file".equals(srcUri.getScheme()) ? new File(srcUri.getPath()).length() : Files.size(ViewerActivity.this, srcUri);
@@ -345,20 +352,6 @@ public class ViewerActivity extends Activity {
         blp.setMargins(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 16));
         root.addView(bottomBar, blp);
 
-        loadingBox = new LinearLayout(this);
-        loadingBox.setOrientation(LinearLayout.VERTICAL);
-        loadingBox.setGravity(Gravity.CENTER);
-        TextView lt = Ui.display(this, "Abrindo…", 30);
-        lt.setGravity(Gravity.CENTER);
-        loadingBox.addView(lt);
-        loadingText = Ui.label(this, "", Ui.INK2);
-        loadingText.setGravity(Gravity.CENTER);
-        loadingText.setPadding(0, Ui.dp(this, 14), 0, 0);
-        loadingBox.addView(new Widgets.LineLoader(this), Ui.lpMargins(Ui.dp(this, 140), Ui.dp(this, 3), 0, Ui.dp(this, 18), 0, 0));
-        loadingBox.addView(loadingText);
-        root.addView(loadingBox, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        loading = loadingBox;
-
         pdfView.setListener(new PdfView.Listener() {
             @Override
             public void onPageChanged(int page, int count) {
@@ -371,10 +364,33 @@ public class ViewerActivity extends Activity {
             }
         });
         setContentView(root);
+        // as barras entram depois da tela de abertura
         topBar.setTranslationY(-Ui.dp(this, 100));
-        topBar.animate().translationY(0).setDuration(600).setStartDelay(100).setInterpolator(Ui.EASE).start();
         bottomBar.setTranslationY(Ui.dp(this, 120));
-        bottomBar.animate().translationY(0).setDuration(600).setStartDelay(180).setInterpolator(Ui.EASE).start();
+    }
+
+    private void showOpening(Uri uri) {
+        long size = -1;
+        try {
+            size = "file".equals(uri.getScheme()) ? new File(uri.getPath()).length() : Files.size(this, uri);
+        } catch (Exception ignored) {
+        }
+        opening = new Opening(this, name, size);
+        root.addView(opening, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void step(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (opening != null) opening.step(msg);
+            }
+        });
+    }
+
+    private void showBars() {
+        topBar.animate().translationY(0).setDuration(600).setStartDelay(60).setInterpolator(Ui.EASE).start();
+        bottomBar.animate().translationY(0).setDuration(600).setStartDelay(140).setInterpolator(Ui.EASE).start();
     }
 
     private void updatePage(int page, int count) {
@@ -395,7 +411,8 @@ public class ViewerActivity extends Activity {
     }
 
     private void showError(String msg) {
-        loading.setVisibility(View.GONE);
+        if (opening != null) opening.setVisibility(View.GONE);
+        topBar.setTranslationY(0);
         subtitleView.setText("ERRO");
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -424,7 +441,7 @@ public class ViewerActivity extends Activity {
     }
 
     private void moreMenu(View anchor) {
-        Ui.menu(this, name, new String[]{"Ir para página…", "Compartilhar", "Converter para outro formato", "Abrir em outro app", "Informações"}, new Ui.MenuCallback() {
+        Ui.menu(this, name, new String[]{"Ir para página…", "Baixar", "Compartilhar", "Converter para outro formato", "Abrir em outro app", "Informações"}, new Ui.MenuCallback() {
             @Override
             public void onItem(int id) {
             switch (id) {
@@ -432,9 +449,12 @@ public class ViewerActivity extends Activity {
                     goToDialog();
                     break;
                 case 2:
+                    Download.start(ViewerActivity.this, srcUri, name, srcFormat.mime);
+                    break;
+                case 3:
                     if (srcUri != null) Files.share(ViewerActivity.this, shareableUri(), srcFormat.mime, name);
                     break;
-                case 3: {
+                case 4: {
                     Intent i = new Intent(ViewerActivity.this, MainActivity.class);
                     i.setAction(MainActivity.ACTION_CONVERT);
                     i.setData(srcUri);
@@ -444,7 +464,7 @@ public class ViewerActivity extends Activity {
                     startActivity(i);
                     break;
                 }
-                case 4: {
+                case 5: {
                     Intent i = new Intent(Intent.ACTION_VIEW);
                     i.setDataAndType(shareableUri(), srcFormat.mime);
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -455,7 +475,7 @@ public class ViewerActivity extends Activity {
                     }
                     break;
                 }
-                case 5:
+                case 6:
                     info();
                     break;
                 default:
@@ -574,6 +594,12 @@ public class ViewerActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        Download.onResult(this, req, res, data);
     }
 
     @Override

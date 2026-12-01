@@ -307,7 +307,7 @@ public class PdfListPage extends FrameLayout {
 
     private void menu(final History.Entry e) {
         Ui.menu(act, e.name.replaceAll("(?i)\\.pdf$", ""), new String[]{"Abrir", e.fav ? "Tirar dos favoritos" : "Adicionar aos favoritos",
-                "Compartilhar", "Converter", "Remover da biblioteca"}, new Ui.MenuCallback() {
+                "Baixar", "Compartilhar", "Converter", "Remover da biblioteca"}, new Ui.MenuCallback() {
             @Override
             public void onItem(int id) {
                 switch (id) {
@@ -320,20 +320,23 @@ public class PdfListPage extends FrameLayout {
                         refresh(false);
                         break;
                     case 3:
+                        Download.start(act, Uri.parse(e.uri), e.name, Files.mimeOf(e.name));
+                        break;
+                    case 4:
                         try {
                             Files.share(act, Files.externalUri(act, e.uri), Files.mimeOf(e.name), e.name);
                         } catch (Exception ex) {
                             Ui.toast(act, "Não foi possível compartilhar este arquivo.");
                         }
                         break;
-                    case 4: {
+                    case 5: {
                         List<Uri> l = new ArrayList<Uri>();
                         l.add(Uri.parse(e.uri));
                         act.select(1);
                         act.convertPage.setExternalSources(l, true);
                         break;
                     }
-                    case 5:
+                    case 6:
                         confirmRemove(e);
                         break;
                     default:
