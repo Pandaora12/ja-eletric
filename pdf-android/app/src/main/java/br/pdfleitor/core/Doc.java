@@ -86,6 +86,8 @@ public class Doc {
         public float marR;
         /** Altura de linha exata (pt), usado com explicit; 0 = entrelinha múltipla. */
         public float exactLine;
+        /** Paradas de tabulação (pt a partir da margem esquerda), usado com explicit. */
+        public float[] tabs;
 
         public Para() {
         }
@@ -173,6 +175,8 @@ public class Doc {
         /** Imagem flutuante na posição exata da página (pt a partir do canto superior esquerdo). */
         public boolean floating;
         public float absX, absY, heightPt;
+        /** Flutuante atrás do texto (fundo de página, papel timbrado). */
+        public boolean behind;
 
         public Image(byte[] data, String mime, int w, int h) {
             this.data = data;

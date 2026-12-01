@@ -87,7 +87,7 @@ public class SheetActivity extends Activity {
                             buildTabs();
                             show(0);
                             opening.finish(null);
-                            topBar.animate().translationY(0).setDuration(600).setStartDelay(60).setInterpolator(Ui.EASE).start();
+                            topBar.animate().translationY(0).setDuration(420).setStartDelay(0).setInterpolator(Ui.EASE).start();
                         }
                     });
                 } catch (final Throwable t) {

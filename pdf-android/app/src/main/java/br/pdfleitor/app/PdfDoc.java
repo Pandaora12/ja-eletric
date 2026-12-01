@@ -40,6 +40,58 @@ public class PdfDoc {
     public int count;
     public float[] w, h;
     private volatile boolean closed;
+    /** Páginas desenhadas (Word, PowerPoint…): sem PdfRenderer. */
+    private Pages pages;
+    /** Chamado quando os tamanhos reais das páginas chegam (PDFs grandes). */
+    public Runnable onSizesChanged;
+
+    /** Documento a partir de páginas gravadas (abre sem gerar PDF). */
+    public static PdfDoc fromPages(Pages p) {
+        PdfDoc d = new PdfDoc();
+        d.pages = p;
+        d.count = p.count();
+        d.w = new float[d.count];
+        d.h = new float[d.count];
+        for (int i = 0; i < d.count; i++) {
+            d.w[i] = p.sizes.get(i)[0];
+            d.h[i] = p.sizes.get(i)[1];
+        }
+        return d;
+    }
+
+    /** Lê os tamanhos das páginas restantes em blocos, sem atrasar a renderização das primeiras. */
+    private void sizesFrom(final int start) {
+        ex.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (closed || renderer == null) return;
+                boolean changed = false;
+                int end = Math.min(count, start + 25);
+                try {
+                    for (int i = start; i < end; i++) {
+                        PdfRenderer.Page p = renderer.openPage(i);
+                        if (p.getWidth() != w[i] || p.getHeight() != h[i]) {
+                            w[i] = p.getWidth();
+                            h[i] = p.getHeight();
+                            changed = true;
+                        }
+                        p.close();
+                    }
+                } catch (Throwable ignored) {
+                    return;
+                }
+                if (changed) {
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!closed && onSizesChanged != null) onSizesChanged.run();
+                        }
+                    });
+                }
+                if (end < count) sizesFrom(end);
+            }
+        });
+    }
 
     private PdfDoc() {
     }
@@ -56,11 +108,17 @@ public class PdfDoc {
                     d.count = d.renderer.getPageCount();
                     d.w = new float[d.count];
                     d.h = new float[d.count];
-                    for (int i = 0; i < d.count; i++) {
+                    // só as primeiras páginas antes de exibir; as demais assumem o mesmo tamanho até serem lidas
+                    final int first = Math.min(d.count, 12);
+                    for (int i = 0; i < first; i++) {
                         PdfRenderer.Page p = d.renderer.openPage(i);
                         d.w[i] = p.getWidth();
                         d.h[i] = p.getHeight();
                         p.close();
+                    }
+                    for (int i = first; i < d.count; i++) {
+                        d.w[i] = d.w[Math.max(0, first - 1)];
+                        d.h[i] = d.h[Math.max(0, first - 1)];
                     }
                     d.main.post(new Runnable() {
                         @Override
@@ -68,6 +126,7 @@ public class PdfDoc {
                             cb.onOpened(d);
                         }
                     });
+                    if (first < d.count) d.sizesFrom(first);
                 } catch (final Exception e) {
                     d.closeNow();
                     final String msg = e instanceof java.io.FileNotFoundException
@@ -101,11 +160,17 @@ public class PdfDoc {
                     int height = Math.max(1, Math.round(width * h[index] / w[index]));
                     bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                     bmp.eraseColor(Color.WHITE);
-                    PdfRenderer.Page p = renderer.openPage(index);
-                    Matrix m = new Matrix();
-                    m.setScale(width / w[index], height / h[index]);
-                    p.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                    p.close();
+                    if (pages != null) {
+                        Canvas c = new Canvas(bmp);
+                        c.scale(width / w[index], height / h[index]);
+                        c.drawPicture(pages.pics.get(index));
+                    } else {
+                        PdfRenderer.Page p = renderer.openPage(index);
+                        Matrix m = new Matrix();
+                        m.setScale(width / w[index], height / h[index]);
+                        p.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                        p.close();
+                    }
                 } catch (Throwable t) {
                     if (bmp != null) bmp.recycle();
                     bmp = null;
@@ -151,12 +216,21 @@ public class PdfDoc {
                                 Math.min(vw, (int) Math.ceil(r.left + r.width)), Math.min(vh, (int) Math.ceil(r.top + r.height)));
                         if (clip.width() <= 0 || clip.height() <= 0) continue;
                         c.drawRect(clip, white);
-                        PdfRenderer.Page p = renderer.openPage(r.page);
-                        Matrix m = new Matrix();
-                        m.setScale(r.width / w[r.page], r.height / h[r.page]);
-                        m.postTranslate(r.left, r.top);
-                        p.render(bmp, clip, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                        p.close();
+                        if (pages != null) {
+                            c.save();
+                            c.clipRect(clip);
+                            c.translate(r.left, r.top);
+                            c.scale(r.width / w[r.page], r.height / h[r.page]);
+                            c.drawPicture(pages.pics.get(r.page));
+                            c.restore();
+                        } else {
+                            PdfRenderer.Page p = renderer.openPage(r.page);
+                            Matrix m = new Matrix();
+                            m.setScale(r.width / w[r.page], r.height / h[r.page]);
+                            m.postTranslate(r.left, r.top);
+                            p.render(bmp, clip, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                            p.close();
+                        }
                     }
                 } catch (Throwable t) {
                     if (bmp != null) bmp.recycle();

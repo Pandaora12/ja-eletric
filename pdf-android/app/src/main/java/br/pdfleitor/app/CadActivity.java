@@ -94,8 +94,8 @@ public class CadActivity extends Activity {
                             subtitleView.setText((c.version + "  ·  " + sc.layerNames.size()
                                     + (sc.layerNames.size() == 1 ? " camada" : " camadas")).toUpperCase());
                             opening.finish(null);
-                            topBar.animate().translationY(0).setDuration(600).setStartDelay(60).setInterpolator(Ui.EASE).start();
-                            bottomBar.animate().translationY(0).setDuration(600).setStartDelay(140).setInterpolator(Ui.EASE).start();
+                            topBar.animate().translationY(0).setDuration(420).setStartDelay(0).setInterpolator(Ui.EASE).start();
+                            bottomBar.animate().translationY(0).setDuration(420).setStartDelay(40).setInterpolator(Ui.EASE).start();
                             if (sc.truncated) Snack.show(CadActivity.this, "Planta muito grande: parte dos detalhes foi simplificada.");
                         }
                     });

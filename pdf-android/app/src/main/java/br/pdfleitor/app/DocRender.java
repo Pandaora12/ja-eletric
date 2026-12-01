@@ -51,6 +51,13 @@ public final class DocRender {
         return d;
     }
 
+    /** PDF já gerado antes para estes dados (ou null). */
+    public static File cached(Context c, byte[] data, Format f) {
+        String key = Files.sha1(VERSION + ":" + f + ":" + data.length + ":" + sha1(data));
+        File out = new File(cacheDir(c), key + ".pdf");
+        return out.exists() && out.length() > 0 ? out : null;
+    }
+
     /** Renderiza (ou reaproveita do cache) e devolve o PDF. */
     public static File toPdf(Context c, byte[] data, Format f, String name, Progress p) throws Exception {
         String key = Files.sha1(VERSION + ":" + f + ":" + data.length + ":" + sha1(data));

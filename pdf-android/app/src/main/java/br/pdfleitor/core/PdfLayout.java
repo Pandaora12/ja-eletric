@@ -94,7 +94,7 @@ public final class PdfLayout {
             g.mR = clamp(r, 14, 220);
             g.mT = clamp(t, 14, 220);
             // folga no rodapé: se o Word gastar um pouco mais de altura, o texto não pula de página
-            g.mB = Math.max(12, clamp(bt, 14, 220) * 0.45);
+            g.mB = Math.max(2, clamp(bt, 0, 220) * 0.45);
         }
         return g;
     }
@@ -115,6 +115,51 @@ public final class PdfLayout {
         double ca = 0;
         if (curves != null) for (double[] c : curves) ca += (c[2] - c[0]) * (c[3] - c[1]);
         return ca > pageArea * 0.06;
+    }
+
+    /**
+     * A página tem elementos gráficos que não viram texto/tabela no Word
+     * (logo vetorial, faixas e caixas coloridas, marca d'água)? Então o fundo
+     * da página é preservado como imagem atrás do texto editável.
+     */
+    public static boolean needsBackground(double[] box, List<PdfText.Line> lines, List<double[]> rawSegs,
+                                          List<double[]> fills, List<double[]> curves) {
+        double pageArea = Math.max(1, (box[2] - box[0]) * (box[3] - box[1]));
+        double ca = 0;
+        if (curves != null) for (double[] c : curves) ca += Math.max(0, (c[2] - c[0]) * (c[3] - c[1]));
+        if (ca > pageArea * 0.003) return true;
+        if (fills == null || fills.isEmpty()) return false;
+        List<Seg> leftover = new ArrayList<Seg>();
+        List<Grid> gs = grids(segments(rawSegs), box[2] - box[0], box[3] - box[1], leftover);
+        gs.addAll(fillGrids(fills, gs, box));
+        double decor = 0;
+        for (double[] f : fills) {
+            int col = (int) f[4] | 0xFF000000;
+            if (col == 0xFFFFFFFF) continue;
+            double w = f[2] - f[0], h = f[3] - f[1];
+            if (w <= 2.5 || h <= 2.5) continue;
+            double cx = (f[0] + f[2]) / 2, cy = (f[1] + f[3]) / 2;
+            boolean inTable = false;
+            for (Grid g : gs) {
+                if (cx >= g.xs[0] - 1 && cx <= g.xs[g.xs.length - 1] + 1 && cy <= g.ys[0] + 1 && cy >= g.ys[g.ys.length - 1] - 1) {
+                    inTable = true;
+                    break;
+                }
+            }
+            if (inTable) continue;
+            // realce de texto (faixa da altura de uma linha atrás do texto) não conta
+            boolean highlight = false;
+            if (lines != null && h < 30) {
+                for (PdfText.Line ln : lines) {
+                    if (ln.y >= f[1] - 1 && ln.y <= f[3] && ln.x < f[2] && ln.endX > f[0] && h < ln.size * 2.2) {
+                        highlight = true;
+                        break;
+                    }
+                }
+            }
+            if (!highlight) decor += w * h;
+        }
+        return decor > pageArea * 0.015;
     }
 
     static double clamp(double v, double lo, double hi) {
@@ -626,6 +671,16 @@ public final class PdfLayout {
      */
     public static List<Doc.Block> page(List<PdfText.Line> lines, List<PdfText.Img> imgs, List<double[]> rawSegs,
                                        List<double[]> fills, double[] box, Geo g, double body) {
+        return page(lines, imgs, rawSegs, fills, box, g, body, false);
+    }
+
+    /**
+     * textOnly: o fundo da página (gráficos) já está numa imagem atrás; aqui
+     * entram só textos e a estrutura das tabelas (sem bordas/sombreamento).
+     */
+    public static List<Doc.Block> page(List<PdfText.Line> lines, List<PdfText.Img> imgs, List<double[]> rawSegs,
+                                       List<double[]> fills, double[] box, Geo g, double body, boolean textOnly) {
+        if (textOnly) imgs = null;
         double pageTop = box[3], x0 = box[0];
         double L = x0 + g.mL, R = box[2] - g.mR;
         boolean rotated = box[4] != 0;
@@ -670,7 +725,7 @@ public final class PdfLayout {
         // ---- sublinhados e realces desenhados como traços/áreas sob o texto
         decorate(lines, leftover, fills, grids);
         // ---- linhas horizontais soltas (fios, sublinhados de cabeçalho)
-        for (Seg s : leftover) {
+        for (Seg s : textOnly ? new ArrayList<Seg>() : leftover) {
             if (!s.h || s.a2 - s.a1 < (R - L) * 0.25) continue;
             Item it = new Item();
             it.rule = s;
@@ -702,6 +757,15 @@ public final class PdfLayout {
             if (it.grid != null) {
                 Doc.Table t = it.table;
                 fillCells(it.grid, pageTop, body);
+                if (textOnly) {
+                    // bordas e cores já aparecem na imagem de fundo
+                    for (int r = 0; r < t.rowH.length; r++) {
+                        for (int c = 0; c < t.colW.length; c++) {
+                            t.fill[r][c] = 0;
+                            java.util.Arrays.fill(t.bColor[r][c], 0);
+                        }
+                    }
+                }
                 t.spaceBefore = (float) Math.max(0, it.top - cursor);
                 t.indent = (float) (it.grid.xs[0] - L);
                 out.add(t);
@@ -750,6 +814,7 @@ public final class PdfLayout {
                 img.heightPt = (float) im.h;
                 img.absX = (float) (im.x - x0);
                 img.absY = (float) (pageTop - (im.y + im.h));
+                img.behind = true; // nunca cobre o texto
                 out.add(img);
                 continue;
             }
@@ -929,8 +994,11 @@ public final class PdfLayout {
                 boolean centerChange = isCentered(prev, L, R) != isCentered(ln, L, R)
                         && Math.abs(ln.x - first.x) > prev.size;
                 boolean restIndent = cur.size() >= 2 && Math.abs(ln.x - cur.get(1).x) > prev.size;
+                // quebra manual: a primeira palavra da próxima linha caberia na anterior
+                boolean forced = !prevCentered && prev.endX + firstWordWidth(ln) + prev.size * 0.6 < R - prev.size * 0.3;
+                if (forced && !prevShort) forced = true;
                 if (gap > lead || gap < -body || sizeChange || bullet || prev.bold != ln.bold || pitchChange
-                        || prevShort || centerChange || restIndent) newPara = true;
+                        || prevShort || centerChange || restIndent || forced) newPara = true;
                 else if (cur.size() == 1) pitch = gap;
             }
             if (newPara) {
@@ -947,6 +1015,18 @@ public final class PdfLayout {
     }
 
     /** Parágrafo vazio de altura exata (não é suprimido no topo da página como o espaço antes). */
+    /** Largura estimada da primeira palavra de uma linha (pela média dos caracteres do trecho). */
+    private static double firstWordWidth(PdfText.Line ln) {
+        if (ln.spans.isEmpty()) return 0;
+        PdfText.Span sp = ln.spans.get(0);
+        String t = sp.text.trim();
+        if (t.isEmpty()) return 0;
+        double per = (Math.max(sp.endX, sp.x) - sp.x) / Math.max(1, sp.text.length());
+        int sp0 = t.indexOf(' ');
+        int len = sp0 < 0 ? t.length() : sp0;
+        return per * len;
+    }
+
     private static Doc.Para spacer(double h) {
         Doc.Para p = new Doc.Para();
         p.explicit = true;
@@ -995,6 +1075,14 @@ public final class PdfLayout {
             if (marL < 1.5) marL = 0;
             p.marL = (float) marL;
             p.indent = (float) ind;
+            if (p.align == Doc.ALIGN_LEFT && n >= 2) {
+                // parágrafo alinhado à esquerda que termina antes da margem: recuo à direita
+                // para quebrar as linhas nos mesmos lugares do original
+                double maxEnd = 0;
+                for (PdfText.Line ln : lines) maxEnd = Math.max(maxEnd, ln.endX);
+                double slack = R - maxEnd;
+                if (slack > first.size * 1.5) p.marR = (float) (slack - first.size * 0.8);
+            }
         }
         // marcador/número seguido de tabulação: recuo deslocado com o texto alinhado
         if ((p.align == Doc.ALIGN_LEFT || p.align == Doc.ALIGN_JUSTIFY) && first.spans.size() >= 2) {
@@ -1023,6 +1111,23 @@ public final class PdfLayout {
             p.lineSpacing = (float) clamp(pitch / (sz * sg), 0.75, 3);
             if (Math.abs(p.lineSpacing - 1) < 0.04) p.lineSpacing = 1;
         } else p.lineSpacing = 1;
+        // textos lado a lado na mesma linha: tabulações nas posições exatas
+        if (n == 1) {
+            List<Float> tabs = new ArrayList<Float>();
+            for (PdfText.Span sp : first.spans) {
+                if (sp.text.startsWith("    ")) tabs.add((float) Math.max(0, sp.x - L));
+            }
+            if (!tabs.isEmpty()) {
+                p.tabs = new float[tabs.size()];
+                for (int i = 0; i < p.tabs.length; i++) p.tabs[i] = tabs.get(i);
+                if (p.align != Doc.ALIGN_LEFT) {
+                    // com colunas, a posição vem das tabulações (alinhado à esquerda a partir do 1º trecho)
+                    p.align = Doc.ALIGN_LEFT;
+                    p.marL = (float) Math.max(0, first.x - L);
+                    p.indent = 0;
+                }
+            }
+        }
         // trechos
         for (int i = 0; i < n; i++) {
             PdfText.Line ln = lines.get(i);

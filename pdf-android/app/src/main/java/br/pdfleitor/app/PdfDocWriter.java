@@ -39,8 +39,15 @@ public class PdfDocWriter {
         void onProgress(String msg);
     }
 
-    private PdfDocument pdf;
-    private PdfDocument.Page page;
+    /** Destino das páginas: um PDF ou gravações (Picture) para exibir direto na tela. */
+    public interface PageTarget {
+        Canvas begin(float w, float h);
+
+        void end();
+    }
+
+    private PageTarget target;
+    private boolean page;
     private Canvas canvas;
     private int pageNo;
     private float y, curW, curH;
@@ -70,8 +77,33 @@ public class PdfDocWriter {
     }
 
     public void write(Doc doc, OutputStream os, Progress p) throws IOException {
+        final PdfDocument pdf = new PdfDocument();
+        final PdfDocument.Page[] cur = new PdfDocument.Page[1];
+        final int[] n = {0};
+        try {
+            render(doc, new PageTarget() {
+                @Override
+                public Canvas begin(float w, float h) {
+                    n[0]++;
+                    cur[0] = pdf.startPage(new PdfDocument.PageInfo.Builder((int) w, (int) h, n[0]).create());
+                    return cur[0].getCanvas();
+                }
+
+                @Override
+                public void end() {
+                    pdf.finishPage(cur[0]);
+                }
+            }, p);
+            pdf.writeTo(os);
+        } finally {
+            pdf.close();
+        }
+    }
+
+    /** Pagina e desenha o documento no destino informado. */
+    public void render(Doc doc, PageTarget t, Progress p) {
         this.progress = p;
-        pdf = new PdfDocument();
+        this.target = t;
         paint.setTypeface(Typeface.SANS_SERIF);
         paint.setColor(0xFF202124);
         line.setStyle(Paint.Style.STROKE);
@@ -88,9 +120,8 @@ public class PdfDocWriter {
                 newPage(pageW, pageH);
                 finishPage();
             }
-            pdf.writeTo(os);
         } finally {
-            pdf.close();
+            target = null;
         }
     }
 
@@ -101,24 +132,23 @@ public class PdfDocWriter {
         pageNo++;
         curW = w;
         curH = h;
-        PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder((int) w, (int) h, pageNo).create();
-        page = pdf.startPage(info);
-        canvas = page.getCanvas();
+        canvas = target.begin((int) w, (int) h);
+        page = true;
         y = margin;
         pageHasContent = false;
         if (progress != null && pageNo % 5 == 1) progress.onProgress("Gerando página " + pageNo + "…");
     }
 
     private void finishPage() {
-        if (page != null) {
-            pdf.finishPage(page);
-            page = null;
+        if (page) {
+            target.end();
+            page = false;
             canvas = null;
         }
     }
 
     private void ensurePage() {
-        if (page == null) newPage(pageW, pageH);
+        if (!page) newPage(pageW, pageH);
     }
 
     private float contentW() {
@@ -136,7 +166,7 @@ public class PdfDocWriter {
         for (int i = 0; i < blocks.size(); i++) {
             Doc.Block b = blocks.get(i);
             if (b instanceof Doc.PageBreak) {
-                if (page != null && pageHasContent) finishPage();
+                if (page && pageHasContent) finishPage();
                 continue;
             }
             if (b instanceof Doc.Image && ((Doc.Image) b).fullPage) {
@@ -339,7 +369,7 @@ public class PdfDocWriter {
             y += h;
             pageHasContent = true;
         } finally {
-            bmp.recycle();
+            if (!Pages.recording()) bmp.recycle();
         }
     }
 
@@ -366,7 +396,7 @@ public class PdfDocWriter {
             pageHasContent = true;
             finishPage();
         } finally {
-            bmp.recycle();
+            if (!Pages.recording()) bmp.recycle();
         }
     }
 

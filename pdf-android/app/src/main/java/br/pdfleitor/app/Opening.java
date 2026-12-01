@@ -128,7 +128,7 @@ final class Opening extends FrameLayout {
         target = Math.max(target, Math.min(1f, t));
         if (anim != null) anim.cancel();
         anim = ValueAnimator.ofFloat(shown, target);
-        anim.setDuration(420);
+        anim.setDuration(260);
         anim.setInterpolator(Ui.EASE);
         anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
@@ -150,7 +150,7 @@ final class Opening extends FrameLayout {
         postDelayed(new Runnable() {
             @Override
             public void run() {
-                animate().alpha(0f).setDuration(260).withEndAction(new Runnable() {
+                animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
                     @Override
                     public void run() {
                         setVisibility(View.GONE);
@@ -158,7 +158,7 @@ final class Opening extends FrameLayout {
                     }
                 }).start();
             }
-        }, 380);
+        }, 140);
     }
 
     private final class Bar extends View {

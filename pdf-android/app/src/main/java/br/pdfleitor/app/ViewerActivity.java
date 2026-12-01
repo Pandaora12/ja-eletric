@@ -50,6 +50,16 @@ public class ViewerActivity extends Activity {
     private boolean seeking;
 
     public static void open(Activity a, Uri uri, String name) {
+        // planilhas e plantas vão direto ao leitor delas
+        Format f = Format.fromName(name == null ? "" : name, null);
+        if (f != null && DocRender.isSheet(f)) {
+            SheetActivity.open(a, uri, name, uri.toString());
+            return;
+        }
+        if (f != null && f.isCad()) {
+            CadActivity.open(a, uri, name, uri.toString());
+            return;
+        }
         Intent i = new Intent(a, ViewerActivity.class);
         i.setData(uri);
         i.putExtra(EXTRA_NAME, name);
@@ -80,6 +90,24 @@ public class ViewerActivity extends Activity {
         if (internal) {
             if (name == null) name = Files.displayName(this, uri);
             prepare(uri, uri.toString());
+        } else if (quickReadable(uri)) {
+            // aberto por outro app: abre na hora e copia para a biblioteca em paralelo
+            prepare(uri, null);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final File f = Files.importToLibrary(ViewerActivity.this, uri, Files.displayName(ViewerActivity.this, uri));
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                imported(f);
+                            }
+                        });
+                    } catch (Exception ignored) {
+                    }
+                }
+            }).start();
         } else {
             // aberto por outro app: copia para a biblioteca para poder reabrir depois
             new Thread(new Runnable() {
@@ -108,6 +136,29 @@ public class ViewerActivity extends Activity {
                     }
                 }
             }).start();
+        }
+    }
+
+    /** PDF e documentos paginados abrem direto do app de origem, sem esperar a cópia. */
+    private boolean quickReadable(Uri uri) {
+        String mime = null;
+        try {
+            mime = getContentResolver().getType(uri);
+        } catch (Exception ignored) {
+        }
+        Format f = Format.fromName(name == null ? "" : name, mime);
+        return f == Format.PDF || (f != null && DocRender.isPaged(f));
+    }
+
+    /** A cópia na biblioteca ficou pronta: registra no histórico. */
+    private void imported(File f) {
+        if (isFinishing()) return;
+        storedUri = Uri.fromFile(f).toString();
+        if (doc != null && entry == null) {
+            entry = History.touch(this, storedUri, name, f.length());
+            entry.pages = doc.count;
+            entry.lastPage = pdfView.getCurrentPage();
+            History.update(this, entry);
         }
     }
 
@@ -173,20 +224,51 @@ public class ViewerActivity extends Activity {
                                 + "Use a aba Converter se quiser transformá-lo.");
                     }
                     step("Lendo o arquivo…");
-                    byte[] data = Files.read(ViewerActivity.this, uri);
-                    final File pdf = DocRender.toPdf(ViewerActivity.this, data, f, name, new DocRender.Progress() {
+                    final byte[] data = Files.read(ViewerActivity.this, uri);
+                    final File cached = DocRender.cached(ViewerActivity.this, data, f);
+                    if (cached != null) {
+                        // já aberto antes: o PDF pronto abre na hora
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                start(Uri.fromFile(cached), storedUri);
+                            }
+                        });
+                        return;
+                    }
+                    // monta as páginas e mostra direto (sem gerar PDF antes)
+                    Pages pages = Pages.build(ViewerActivity.this, data, f, name, new DocRender.Progress() {
                         @Override
                         public void onProgress(final String msg) {
                             step(msg);
                         }
                     });
-                    step("Preparando a leitura…");
+                    final PdfDoc pd = PdfDoc.fromPages(pages);
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            start(Uri.fromFile(pdf), stored);
+                            openUri = null;
+                            show(pd);
                         }
                     });
+                    // em segundo plano: o PDF (para a busca e para reabrir instantaneamente)
+                    Thread bg = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                final File pdf = DocRender.toPdf(ViewerActivity.this, data, f, name, null);
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (openUri == null) openUri = Uri.fromFile(pdf);
+                                    }
+                                });
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+                    bg.setPriority(Thread.MIN_PRIORITY);
+                    bg.start();
                 } catch (final Throwable t) {
                     runOnUiThread(new Runnable() {
                         @Override
@@ -220,11 +302,29 @@ public class ViewerActivity extends Activity {
         PdfDoc.open(this, uri, new PdfDoc.OpenCallback() {
             @Override
             public void onOpened(PdfDoc d) {
+                show(d);
+            }
+
+            @Override
+            public void onError(String message) {
+                showError(message);
+            }
+        });
+    }
+
+    /** Exibe o documento aberto (PDF ou páginas desenhadas). */
+    private void show(PdfDoc d) {
                 if (isFinishing()) {
                     d.close();
                     return;
                 }
                 doc = d;
+                d.onSizesChanged = new Runnable() {
+                    @Override
+                    public void run() {
+                        pdfView.sizesChanged();
+                    }
+                };
                 if (opening != null) opening.finish(null);
                 showBars();
                 int startPage = 0;
@@ -239,13 +339,6 @@ public class ViewerActivity extends Activity {
                 pdfView.setDocument(d, startPage);
                 updatePage(startPage, d.count);
                 if (startPage > 0) Ui.toast(ViewerActivity.this, "Continuando da página " + (startPage + 1));
-            }
-
-            @Override
-            public void onError(String message) {
-                showError(message);
-            }
-        });
     }
 
     private LinearLayout capsule() {
@@ -400,8 +493,8 @@ public class ViewerActivity extends Activity {
     }
 
     private void showBars() {
-        topBar.animate().translationY(0).setDuration(600).setStartDelay(60).setInterpolator(Ui.EASE).start();
-        bottomBar.animate().translationY(0).setDuration(600).setStartDelay(140).setInterpolator(Ui.EASE).start();
+        topBar.animate().translationY(0).setDuration(420).setStartDelay(0).setInterpolator(Ui.EASE).start();
+        bottomBar.animate().translationY(0).setDuration(420).setStartDelay(40).setInterpolator(Ui.EASE).start();
     }
 
     private void updatePage(int page, int count) {
@@ -530,6 +623,10 @@ public class ViewerActivity extends Activity {
 
     private void searchDialog() {
         if (doc == null) return;
+        if (openUri == null) {
+            Ui.toast(this, "Preparando a busca… tente de novo em alguns segundos.");
+            return;
+        }
         Sheet.input(this, "Buscar no\n*documento*", "Palavra ou frase", false, "Buscar", new Sheet.TextCallback() {
             @Override
             public void onText(String q) {

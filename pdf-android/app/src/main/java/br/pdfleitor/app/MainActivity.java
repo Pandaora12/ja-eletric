@@ -51,21 +51,31 @@ public class MainActivity extends Activity {
         Snack.bottomOffsetDp = 96;
         setContentView(root);
 
+        // só a aba visível é montada agora; as outras logo após o primeiro quadro
         pdfPage = new PdfListPage(this);
-        convertPage = new ConvertPage(this);
-        settingsPage = new SettingsPage(this);
         pages[0] = pdfPage;
-        pages[1] = convertPage;
-        pages[2] = settingsPage;
-        for (View v : pages) {
-            v.setVisibility(View.GONE);
-            content.addView(v, new FrameLayout.LayoutParams(-1, -1));
-        }
+        pdfPage.setVisibility(View.GONE);
+        content.addView(pdfPage, new FrameLayout.LayoutParams(-1, -1));
         int tab = state != null ? state.getInt("tab", 0) : 0;
+        if (tab != 0) ensurePages();
         select(tab);
+        if (tab == 0) {
+            getWindow().getDecorView().post(new Runnable() {
+                @Override
+                public void run() {
+                    getWindow().getDecorView().postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isFinishing()) ensurePages();
+                            warmUp();
+                        }
+                    }, 350);
+                }
+            });
+        }
         if (state == null) {
             dock.setTranslationY(Ui.dp(this, 120));
-            dock.animate().translationY(0).setStartDelay(250).setDuration(700).setInterpolator(Ui.EASE).start();
+            dock.animate().translationY(0).setStartDelay(80).setDuration(480).setInterpolator(Ui.EASE).start();
             handleIntent(getIntent());
         }
     }
@@ -109,12 +119,52 @@ public class MainActivity extends Activity {
                 return;
             }
         }
+        ensurePages();
         select(1);
         convertPage.setExternalSources(uris, ACTION_CONVERT.equals(action));
     }
 
+    private static boolean warmed;
+
+    /** Em segundo plano: carrega as fontes de documento mais usadas (Calibri/Arial) para o 1º Word abrir rápido. */
+    private void warmUp() {
+        if (warmed) return;
+        warmed = true;
+        final android.content.Context app = getApplicationContext();
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    FontBook.init(app);
+                    FontBook.get("Calibri", false, false);
+                    FontBook.get("Calibri", true, false);
+                    FontBook.lineFactor("Calibri");
+                    FontBook.get("Arial", false, false);
+                    FontBook.lineFactor("Arial");
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    /** Monta as abas Converter e Configurações (uma vez). */
+    void ensurePages() {
+        if (convertPage != null) return;
+        convertPage = new ConvertPage(this);
+        settingsPage = new SettingsPage(this);
+        pages[1] = convertPage;
+        pages[2] = settingsPage;
+        for (int i = 1; i < 3; i++) {
+            pages[i].setVisibility(View.GONE);
+            content.addView(pages[i], new FrameLayout.LayoutParams(-1, -1));
+        }
+    }
+
     void select(int idx) {
         if (idx == current) return;
+        if (idx != 0) ensurePages();
         int prev = current;
         current = idx;
         dock.select(idx, prev >= 0);
@@ -162,7 +212,10 @@ public class MainActivity extends Activity {
         if (Download.onResult(this, req, res, data)) return;
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_OPEN_PDF) pdfPage.onPicked(data);
-        else if (req == REQ_PICK_CONVERT) convertPage.onPicked(data);
+        else if (req == REQ_PICK_CONVERT) {
+            ensurePages();
+            convertPage.onPicked(data);
+        }
         else if (req == REQ_SAVE_AS) convertPage.onSaveAs(data);
     }
 

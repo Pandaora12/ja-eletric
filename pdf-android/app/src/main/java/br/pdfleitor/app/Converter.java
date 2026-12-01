@@ -24,6 +24,7 @@ import br.pdfleitor.core.Doc;
 import br.pdfleitor.core.Engine;
 import br.pdfleitor.core.Format;
 import br.pdfleitor.core.PdfLayout;
+import br.pdfleitor.core.PdfStrip;
 import br.pdfleitor.core.PdfText;
 import br.pdfleitor.core.Util;
 
@@ -390,6 +391,10 @@ public class Converter {
             List<List<double[]>> pageSegs = new ArrayList<List<double[]>>(), pageFills = new ArrayList<List<double[]>>();
             boolean[] graphic = new boolean[n];
             boolean anyGraphic = false;
+            // Word: páginas com logo/faixas/marca d'água ganham o fundo como imagem atrás do texto editável
+            boolean[] bg = new boolean[n];
+            boolean anyBg = false;
+            boolean bgMode = target == Format.DOCX;
             for (int i = 0; i < n; i++) {
                 if (i % 5 == 0) step("Lendo a página " + (i + 1) + " de " + n + "…");
                 List<PdfText.Line> lines = pt.lines(i, !textOnly);
@@ -398,13 +403,17 @@ public class Converter {
                 pageSegs.add(pt.lastSegs);
                 pageFills.add(pt.lastFills);
                 boxes.add(pt.pageBox(i));
-                if (!textOnly && PdfLayout.isGraphic(boxes.get(i), pt.lastFills, pt.lastCurves)) {
+                int pc = 0;
+                for (PdfText.Line ln : lines) pc += ln.text.length();
+                if (!textOnly && bgMode && pc >= 20
+                        && PdfLayout.needsBackground(boxes.get(i), lines, pt.lastSegs, pt.lastFills, pt.lastCurves)) {
+                    bg[i] = true;
+                    anyBg = true;
+                } else if (!textOnly && !bgMode && PdfLayout.isGraphic(boxes.get(i), pt.lastFills, pt.lastCurves)) {
                     graphic[i] = true;
                     anyGraphic = true;
                 }
                 all.addAll(lines);
-                int pc = 0;
-                for (PdfText.Line ln : lines) pc += ln.text.length();
                 chars += pc;
                 if (pc < 20 && pt.lastImages.isEmpty()) anyScanned = true;
                 if (pc < 20 && !pt.lastImages.isEmpty() && pt.lastImages.get(0).w > 300) anyScanned = true;
@@ -414,6 +423,47 @@ public class Converter {
             if (textOnly && chars == 0) {
                 throw new IOException("Este PDF não tem texto selecionável (parece ser digitalizado/imagem). "
                         + "Converta para Word, PowerPoint ou imagens.");
+            }
+            Doc.Image[] bgImgs = new Doc.Image[n];
+            if (anyBg) {
+                step("Preservando o fundo das páginas (logos, timbrado)…");
+                byte[] stripped = PdfStrip.withoutText(pt);
+                if (stripped != null) {
+                    File sf = new File(Files.tempDir(ctx), "bg_" + System.nanoTime() + ".pdf");
+                    FileOutputStream fo = new FileOutputStream(sf);
+                    fo.write(stripped);
+                    fo.close();
+                    try {
+                        ParcelFileDescriptor pfd = ParcelFileDescriptor.open(sf, ParcelFileDescriptor.MODE_READ_ONLY);
+                        PdfRenderer r = openRenderer(pfd);
+                        try {
+                            for (int i = 0; i < n && i < r.getPageCount(); i++) {
+                                if (!bg[i]) continue;
+                                Bitmap bmp = renderPage(r, i, 150);
+                                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 88, bos);
+                                bgImgs[i] = new Doc.Image(bos.toByteArray(), "image/jpeg", bmp.getWidth(), bmp.getHeight());
+                                bmp.recycle();
+                            }
+                        } finally {
+                            r.close();
+                            pfd.close();
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        sf.delete();
+                    }
+                }
+                // sem fundo possível: volta ao comportamento anterior (página como imagem)
+                for (int i = 0; i < n; i++) {
+                    if (bg[i] && bgImgs[i] == null) {
+                        bg[i] = false;
+                        if (PdfLayout.isGraphic(boxes.get(i), pageFills.get(i), null)) {
+                            graphic[i] = true;
+                            anyGraphic = true;
+                        }
+                    }
+                }
             }
             List<Doc.Image> imgs = null;
             if (!textOnly && (mode.equals("always") || (mode.equals("auto") && (anyScanned || anyGraphic)))) {
@@ -458,7 +508,19 @@ public class Converter {
                     doc.add(imgs.get(i));
                     if (pc > 0 && !graphic[i]) doc.add(new Doc.PageBreak());
                 }
-                if (geo != null && addImg && graphic[i]) {
+                if (geo != null && bg[i] && !addImg) {
+                    // fundo da página (sem o texto) atrás; texto e tabelas editáveis por cima
+                    Doc.Image b = bgImgs[i];
+                    b.explicit = true;
+                    b.floating = true;
+                    b.behind = true;
+                    b.absX = 0;
+                    b.absY = 0;
+                    b.widthPt = (float) geos[i].pageW;
+                    b.heightPt = (float) geos[i].pageH;
+                    doc.add(b);
+                    doc.blocks.addAll(PdfLayout.page(pages.get(i), null, pageSegs.get(i), pageFills.get(i), boxes.get(i), geos[i], body, true));
+                } else if (geo != null && addImg && graphic[i]) {
                     // a imagem já mostra a página inteira; o texto não é repetido
                 } else if (geo != null) {
                     doc.blocks.addAll(PdfLayout.page(pages.get(i), addImg ? null : pageImgs.get(i),

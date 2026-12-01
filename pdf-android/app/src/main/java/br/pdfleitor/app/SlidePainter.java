@@ -46,7 +46,7 @@ final class SlidePainter {
             Bitmap bmp = PdfDocWriter.decode(s.bgImage.data, 2400);
             if (bmp != null) {
                 c.drawBitmap(bmp, null, new RectF(0, 0, W, H), new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
-                bmp.recycle();
+                if (!Pages.recording()) bmp.recycle();
             }
         }
         boolean darkBg = PdfDocWriter.luminance(bg) < 110;
@@ -223,7 +223,7 @@ final class SlidePainter {
                 c.drawPath(geometry(sh, r), ln);
             }
         } finally {
-            bmp.recycle();
+            if (!Pages.recording()) bmp.recycle();
         }
     }
 

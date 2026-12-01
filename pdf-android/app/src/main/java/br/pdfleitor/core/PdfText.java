@@ -326,6 +326,16 @@ public class PdfText {
     private final Map<Integer, byte[]> objStmCache = new HashMap<Integer, byte[]>();
     private final List<Map<String, Object>> pages = new ArrayList<Map<String, Object>>();
     public boolean encrypted;
+    /** Número do objeto do catálogo (/Root). */
+    int rootNum = -1;
+
+    Map<String, Object> pageDict(int i) {
+        return i >= 0 && i < pages.size() ? pages.get(i) : null;
+    }
+
+    byte[] bytes() {
+        return data;
+    }
 
     public PdfText(byte[] data) {
         this.data = data;
@@ -566,7 +576,10 @@ public class PdfText {
             Object o = lx.object(true);
             if (o instanceof Ref) {
                 Map<String, Object> d = dict(o);
-                if (d != null && d.containsKey("Pages")) catalog = d;
+                if (d != null && d.containsKey("Pages")) {
+                    catalog = d;
+                    rootNum = ((Ref) o).num;
+                }
             }
         }
         if (catalog == null) {
@@ -574,6 +587,7 @@ public class PdfText {
                 Map<String, Object> d = dict(getObject(num));
                 if (d != null && "Catalog".equals(nameOf(d.get("Type")))) {
                     catalog = d;
+                    rootNum = num;
                     break;
                 }
             }
@@ -583,6 +597,7 @@ public class PdfText {
                 Map<String, Object> d = dict(getObject(num));
                 if (d != null && "Catalog".equals(nameOf(d.get("Type")))) {
                     catalog = d;
+                    rootNum = num;
                     break;
                 }
             }
@@ -872,6 +887,7 @@ public class PdfText {
         boolean type3;
         double t3scale = 0.001;
         boolean noUnicode; // Type0 sem ToUnicode
+        int[] std; // larguras padrão (Helvetica/Times/Courier) quando o PDF não traz /Widths
 
         String decode(int code) {
             if (toUni != null) {
@@ -908,6 +924,18 @@ public class PdfText {
                     if (w > 0) return w;
                 }
             }
+            if (std != null) {
+                // fontes padrão do PDF sem tabela de larguras: métricas padrão (AFM)
+                String u = decode(code);
+                if (u.length() > 0) {
+                    char ch = u.charAt(0);
+                    if (ch > 126) {
+                        String b = Normalizer.normalize(u, Normalizer.Form.NFD);
+                        if (b.length() > 0) ch = b.charAt(0);
+                    }
+                    if (ch >= 32 && ch <= 126) return std[ch - 32] / 1000.0;
+                }
+            }
             return missingWidth / 1000.0;
         }
     }
@@ -937,6 +965,7 @@ public class PdfText {
             f.bold = lb.contains("bold") || lb.contains("black") || lb.contains("heavy") || lb.contains("semibold");
             f.italic = lb.contains("italic") || lb.contains("oblique");
             f.family = family(base);
+            f.std = StdWidths.of(lb);
             if (lb.contains("symbol") || lb.contains("dingbat") || lb.contains("wingding")) f.symbolic = true;
         }
         Object tu = resolve(d.get("ToUnicode"));

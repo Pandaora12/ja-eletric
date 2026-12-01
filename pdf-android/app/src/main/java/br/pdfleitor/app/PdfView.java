@@ -162,6 +162,14 @@ public class PdfView extends View {
         relayout();
     }
 
+    /** Os tamanhos reais das páginas mudaram (PDFs grandes): refaz o layout mantendo a página. */
+    public void sizesChanged() {
+        if (doc == null) return;
+        if (pendingPage < 0) pendingPage = Math.max(0, currentPage);
+        renderWidth = -1;
+        relayout();
+    }
+
     public int getCurrentPage() {
         return Math.max(0, currentPage);
     }

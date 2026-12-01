@@ -20,37 +20,47 @@ public final class FontBook {
     private static final float[] WORD_SINGLE = {1.2207f, 1.1719f, 1.1499f, 1.1499f, 1.1328f};
     private static final Typeface[][] faces = new Typeface[5][4];
     private static final float[] factor = new float[5];
-    private static boolean loaded;
+    private static Context app;
+    private static final String[] STYLES = {"Regular", "Bold", "Italic", "BoldItalic"};
 
     private FontBook() {
     }
 
+    /** Só guarda o contexto: as fontes são carregadas na primeira vez que forem usadas. */
     public static synchronized void init(Context c) {
-        if (loaded) return;
-        loaded = true;
-        String[] styles = {"Regular", "Bold", "Italic", "BoldItalic"};
-        for (int f = 0; f < FILES.length; f++) {
-            for (int s = 0; s < 4; s++) {
-                Typeface t = null;
-                try {
-                    t = Typeface.createFromAsset(c.getApplicationContext().getAssets(), "docfonts/" + FILES[f] + "-" + styles[s] + ".ttf");
-                } catch (Throwable ignored) {
-                }
-                if (t == null) {
-                    // variações ausentes (ex.: Mono itálico): usa a regular/negrito com estilo sintético
-                    Typeface base = faces[f][s & 1] != null ? faces[f][s & 1] : faces[f][0];
-                    if (base == null) base = f == SERIF || f == CALADEA ? Typeface.SERIF : f == MONO ? Typeface.MONOSPACE : Typeface.SANS_SERIF;
-                    t = Typeface.create(base, s);
-                }
-                faces[f][s] = t;
+        if (app == null) app = c.getApplicationContext();
+    }
+
+    /** Carrega um estilo de uma família (sob demanda). */
+    private static synchronized Typeface face(int f, int s) {
+        Typeface t = faces[f][s];
+        if (t != null) return t;
+        if (app != null) {
+            try {
+                t = Typeface.createFromAsset(app.getAssets(), "docfonts/" + FILES[f] + "-" + STYLES[s] + ".ttf");
+            } catch (Throwable ignored) {
             }
-            Paint p = new Paint();
-            p.setTypeface(faces[f][0]);
-            p.setTextSize(100);
-            Paint.FontMetrics fm = p.getFontMetrics();
-            float natural = fm.descent - fm.ascent;
-            factor[f] = natural > 1 ? WORD_SINGLE[f] * 100f / natural : 1f;
         }
+        if (t == null) {
+            // variações ausentes (ex.: Mono itálico): usa a regular/negrito com estilo sintético
+            Typeface base;
+            if (s == 0) base = f == SERIF || f == CALADEA ? Typeface.SERIF : f == MONO ? Typeface.MONOSPACE : Typeface.SANS_SERIF;
+            else base = face(f, s == 3 ? 1 : 0);
+            t = Typeface.create(base, s);
+        }
+        faces[f][s] = t;
+        return t;
+    }
+
+    private static synchronized float factorOf(int f) {
+        if (factor[f] > 0) return factor[f];
+        Paint p = new Paint();
+        p.setTypeface(face(f, 0));
+        p.setTextSize(100);
+        Paint.FontMetrics fm = p.getFontMetrics();
+        float natural = fm.descent - fm.ascent;
+        factor[f] = natural > 1 ? WORD_SINGLE[f] * 100f / natural : 1f;
+        return factor[f];
     }
 
     public static int family(String name) {
@@ -72,14 +82,12 @@ public final class FontBook {
     public static Typeface get(String name, boolean bold, boolean italic) {
         int f = family(name);
         int s = (bold ? 1 : 0) | (italic ? 2 : 0);
-        Typeface t = faces[f][s];
-        return t != null ? t : Typeface.create(Typeface.DEFAULT, s);
+        return face(f, s);
     }
 
     /** Multiplicador para transformar a altura natural do Android na altura "simples" do Word. */
     public static float lineFactor(String name) {
-        float f = factor[family(name)];
-        return f > 0 ? f : 1f;
+        return factorOf(family(name));
     }
 
     public static float wordSingle(String name) {

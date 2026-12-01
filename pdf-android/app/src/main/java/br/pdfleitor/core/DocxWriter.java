@@ -226,7 +226,8 @@ public class DocxWriter {
             float h = img.heightPt > 0 ? img.heightPt : img.widthPt * img.height / Math.max(1, img.width);
             long cx = (long) (img.widthPt * 12700), cy = (long) (h * 12700);
             sb.append("<w:r><w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"")
-                    .append(251658240 + imageCounter).append("\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"0\" allowOverlap=\"1\">")
+                    .append(251658240 + imageCounter).append("\" behindDoc=\"").append(img.behind ? 1 : 0)
+                    .append("\" locked=\"0\" layoutInCell=\"0\" allowOverlap=\"1\">")
                     .append("<wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>")
                     .append((long) (img.absX * 12700)).append("</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>")
                     .append((long) (img.absY * 12700)).append("</wp:posOffset></wp:positionV><wp:extent cx=\"").append(cx)
@@ -251,6 +252,11 @@ public class DocxWriter {
         if (p.borderBottom != 0) {
             sb.append("<w:pBdr><w:bottom w:val=\"single\" w:sz=\"").append(Math.max(2, Math.round(p.borderWidth * 8)))
                     .append("\" w:space=\"0\" w:color=\"").append(Util.hex6(p.borderBottom)).append("\"/></w:pBdr>");
+        }
+        if (p.tabs != null && p.tabs.length > 0) {
+            sb.append("<w:tabs>");
+            for (float t : p.tabs) sb.append("<w:tab w:val=\"left\" w:pos=\"").append(Math.max(0, Math.round(t * 20))).append("\"/>");
+            sb.append("</w:tabs>");
         }
         int line = p.exactLine > 0 ? Math.max(20, Math.round(p.exactLine * 20)) : Math.round((p.lineSpacing > 0 ? p.lineSpacing : 1f) * 240);
         sb.append("<w:spacing w:before=\"").append(Math.max(0, Math.round(p.spaceBefore * 20)))

@@ -335,6 +335,7 @@ public class PdfListPage extends FrameLayout {
                     case 5: {
                         List<Uri> l = new ArrayList<Uri>();
                         l.add(Uri.parse(e.uri));
+                        act.ensurePages();
                         act.select(1);
                         act.convertPage.setExternalSources(l, true);
                         break;
