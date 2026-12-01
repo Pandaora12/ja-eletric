@@ -98,12 +98,70 @@ public class Converter {
             }
             if (src == null) throw new UnsupportedOperationException("Não foi possível reconhecer o formato de \"" + first.name + "\".");
             if (src == Format.PDF) res = fromPdf(data, target, base);
+            else if (src.isCad()) res = fromCad(data, src, target, base);
             else res = fromDocument(data, src, first.name, target, base);
         }
         if (Prefs.saveToDownloads(ctx) && res.file != null) {
             step("Salvando em Downloads…");
             res.publicUri = Files.saveToDownloads(ctx, res.file);
         }
+        return res;
+    }
+
+    // ------------------------------------------------------------------ plantas (DWG/DXF)
+
+    private Result fromCad(byte[] data, Format src, Format target, String base) throws Exception {
+        if (target != Format.PDF && !target.isImage()) {
+            throw new UnsupportedOperationException("Plantas podem ser convertidas para PDF ou imagem (PNG/JPG).");
+        }
+        FontBook.init(ctx);
+        step("Decodificando a planta…");
+        br.pdfleitor.core.cad.Cad cad = src == Format.DXF ? br.pdfleitor.core.cad.DxfReader.read(data)
+                : br.pdfleitor.core.cad.DwgReader.read(data);
+        step("Montando blocos, camadas e cotas…");
+        br.pdfleitor.core.cad.CadScene sc = br.pdfleitor.core.cad.CadScene.build(cad);
+        CadPainter painter = new CadPainter(sc, FontBook.get("Arial", false, false));
+        float fw = sc.fitMaxX - sc.fitMinX, fh = sc.fitMaxY - sc.fitMinY;
+        boolean land = fw >= fh;
+        Result res = new Result();
+        res.pages = 1;
+        if (target == Format.PDF) {
+            step("Desenhando em PDF…");
+            // folha A3 na orientação do desenho, fundo branco como na impressão
+            float pw = land ? 1190.55f : 841.89f, ph = land ? 841.89f : 1190.55f;
+            android.graphics.pdf.PdfDocument pdf = new android.graphics.pdf.PdfDocument();
+            try {
+                android.graphics.pdf.PdfDocument.Page page = pdf.startPage(
+                        new android.graphics.pdf.PdfDocument.PageInfo.Builder(Math.round(pw), Math.round(ph), 1).create());
+                float[] f = CadPainter.fit(sc, pw, ph, 28);
+                painter.draw(page.getCanvas(), f[0], f[1], f[2], false, 0.35f, null);
+                pdf.finishPage(page);
+                File out = Files.uniqueFile(Files.outputDir(ctx), base, "pdf");
+                OutputStream os = new BufferedOutputStream(new FileOutputStream(out));
+                try {
+                    pdf.writeTo(os);
+                } finally {
+                    os.close();
+                }
+                res.file = out;
+            } finally {
+                pdf.close();
+            }
+            return res;
+        }
+        step("Desenhando a imagem…");
+        int longSide = 4096;
+        int w = land ? longSide : Math.round(longSide * fw / Math.max(fh, 1e-6f));
+        int h = land ? Math.round(longSide * fh / Math.max(fw, 1e-6f)) : longSide;
+        w = Math.max(256, Math.min(longSide, w));
+        h = Math.max(256, Math.min(longSide, h));
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        float[] f = CadPainter.fit(sc, w, h, Math.min(w, h) * 0.03f);
+        painter.draw(new Canvas(bmp), f[0], f[1], f[2], false, Math.max(1f, longSide / 2048f), null);
+        File out = Files.uniqueFile(Files.outputDir(ctx), base, target.ext);
+        saveBitmap(bmp, target, out);
+        bmp.recycle();
+        res.file = out;
         return res;
     }
 

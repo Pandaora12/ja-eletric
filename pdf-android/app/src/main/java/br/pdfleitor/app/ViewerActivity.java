@@ -146,6 +146,17 @@ public class ViewerActivity extends Activity {
                         });
                         return;
                     }
+                    if (f.isCad()) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                CadActivity.open(ViewerActivity.this, uri, name, stored);
+                                finish();
+                                overridePendingTransition(0, 0);
+                            }
+                        });
+                        return;
+                    }
                     if (DocRender.isSheet(f)) {
                         runOnUiThread(new Runnable() {
                             @Override

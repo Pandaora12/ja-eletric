@@ -54,6 +54,9 @@ public class ConvertPage extends ScrollView {
     private static final String[] WEB = {"text/html", "text/plain", "text/markdown", "text/x-markdown", "application/octet-stream"};
     private static final String[] EBOOK = {Format.EPUB.mime};
     private static final String[] PDFM = {M_PDF};
+    static final String[] CAD = {"image/vnd.dwg", "image/x-dwg", "application/acad", "application/x-acad", "application/autocad_dwg",
+            "application/dwg", "application/x-dwg", "application/x-autocad", "drawing/x-dwg", "image/vnd.dxf", "image/x-dxf",
+            "application/dxf", "application/x-dxf", "application/octet-stream"};
 
     private final Tool[] tools = {
             new Tool("doc", "pdf", "Word → PDF", "DOCX · ODT · RTF", WORD, Format.PDF, false),
@@ -72,6 +75,8 @@ public class ConvertPage extends ScrollView {
             new Tool("pdf", "txt", "PDF → Texto", "Somente o texto", PDFM, Format.TXT, false),
             new Tool("web", "pdf", "HTML/MD → PDF", "Páginas e notas", WEB, Format.PDF, false),
             new Tool("epub", "pdf", "EPUB → PDF", "eBooks", EBOOK, Format.PDF, false),
+            new Tool("dwg", "pdf", "Planta DWG → PDF", "AutoCAD · DXF", CAD, Format.PDF, false),
+            new Tool("dwg", "png", "Planta DWG → Imagem", "PNG em alta resolução", CAD, Format.PNG, false),
     };
 
     private final MainActivity act;

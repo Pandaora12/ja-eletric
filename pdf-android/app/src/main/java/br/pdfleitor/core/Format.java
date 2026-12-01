@@ -23,7 +23,9 @@ public enum Format {
     PNG("PNG", "png", "image/png", true, true),
     WEBP("WEBP", "webp", "image/webp", true, true),
     GIF("GIF", "gif", "image/gif", true, false),
-    BMP("BMP", "bmp", "image/bmp", true, false);
+    BMP("BMP", "bmp", "image/bmp", true, false),
+    DWG("AutoCAD DWG", "dwg", "image/vnd.dwg", true, false),
+    DXF("AutoCAD DXF", "dxf", "image/vnd.dxf", true, false);
 
     public final String label, ext, mime;
     public final boolean canRead, canWrite;
@@ -34,6 +36,11 @@ public enum Format {
         this.mime = mime;
         this.canRead = canRead;
         this.canWrite = canWrite;
+    }
+
+    /** Plantas (desenhos CAD). */
+    public boolean isCad() {
+        return this == DWG || this == DXF;
     }
 
     public boolean isImage() {
@@ -56,6 +63,8 @@ public enum Format {
             mime = mime.toLowerCase(Locale.ROOT);
             for (Format f : values()) if (f.mime.equals(mime)) return f;
             if (mime.startsWith("image/jpeg")) return JPG;
+            if (mime.contains("dwg") || mime.contains("acad") || mime.contains("autocad")) return DWG;
+            if (mime.contains("dxf")) return DXF;
             if (mime.startsWith("text/html")) return HTML;
             if (mime.startsWith("text/")) return TXT;
         }
@@ -66,6 +75,11 @@ public enum Format {
     public static Format sniff(byte[] d, Format guess) {
         if (d == null || d.length < 8) return guess;
         if (d[0] == '%' && d[1] == 'P' && d[2] == 'D' && d[3] == 'F') return PDF;
+        if (d[0] == 'A' && d[1] == 'C' && d[2] == '1' && d[3] == '0' && Character.isDigit(d[4]) && Character.isDigit(d[5])) return DWG;
+        if (guess == DXF || guess == null || guess == TXT) {
+            String h = new String(d, 0, Math.min(d.length, 256), Util.UTF8).replace("\r", "");
+            if (h.matches("(?s)\\s*0\\s*\nSECTION.*") || h.startsWith("AutoCAD Binary DXF")) return DXF;
+        }
         String m = Util.imageMime(d);
         if (m.equals("image/png")) return PNG;
         if (m.equals("image/jpeg")) return JPG;
@@ -102,6 +116,14 @@ public enum Format {
         for (Format f : values()) {
             if (!f.canWrite || f == src) continue;
             out.add(f);
+        }
+        if (src != null && src.isCad()) {
+            // plantas: PDF ou imagem (com o desenho exato)
+            out.clear();
+            out.add(PDF);
+            out.add(PNG);
+            out.add(JPG);
+            return out;
         }
         if (src != null && src.isImage()) {
             // imagens não têm texto: remove destinos puramente textuais

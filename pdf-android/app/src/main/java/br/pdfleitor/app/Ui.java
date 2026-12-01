@@ -127,6 +127,7 @@ public final class Ui {
                 || e.equals("img") || e.equals("zip")) return 0xFF9B5DE5;
         if (e.equals("html") || e.equals("md") || e.equals("web")) return 0xFF0E9AA7;
         if (e.equals("epub")) return 0xFFD6336C;
+        if (e.equals("dwg") || e.equals("dxf")) return 0xFF0F7C86;
         return 0xFF8A857B;
     }
 

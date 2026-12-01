@@ -265,7 +265,10 @@ public class PdfListPage extends FrameLayout {
             "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
             "application/vnd.oasis.opendocument.presentation", "application/epub+zip", "application/rtf", "text/rtf",
             "text/csv", "text/comma-separated-values", "text/markdown", "text/plain", "text/html",
-            "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"};
+            "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+            "image/vnd.dwg", "image/x-dwg", "application/acad", "application/x-acad", "application/autocad_dwg", "application/dwg",
+            "application/x-dwg", "application/x-autocad", "drawing/x-dwg", "image/vnd.dxf", "image/x-dxf", "application/dxf",
+            "application/x-dxf", "application/octet-stream"};
 
     private void pick() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);

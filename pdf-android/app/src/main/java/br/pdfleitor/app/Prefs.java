@@ -46,6 +46,10 @@ public final class Prefs {
         return sp(c).getString("pdf_page_images", "auto");
     }
 
+    public static boolean get(Context c, String key, boolean def) {
+        return sp(c).getBoolean(key, def);
+    }
+
     public static boolean saveToDownloads(Context c) {
         return sp(c).getBoolean("save_downloads", true);
     }
