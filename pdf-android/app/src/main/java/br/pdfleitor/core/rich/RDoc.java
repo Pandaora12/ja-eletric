@@ -197,6 +197,8 @@ public class RDoc {
         public float offX, offY;
         public String alignH, alignV;
         public boolean behind, wrapNone;
+        /** Ajuste de cor (marca d'água "desbotada"): saída = (cor − 0,5)·gain + 0,5 + black; alpha = opacidade. */
+        public float gain = 1f, black = 0f, alpha = 1f;
         /** Caixa de texto (forma com texto) em vez de imagem. */
         public List<Block> textBox;
         public int boxFill;

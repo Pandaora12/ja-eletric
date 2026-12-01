@@ -1342,7 +1342,18 @@ public class DocxRenderer {
                     Math.round(bh * (1 - img.cropB)));
             if (src.width() <= 0 || src.height() <= 0) src = null;
         }
-        c.drawBitmap(b, src, new RectF(x, y, x + w, y + h), new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        if (img.gain != 1f || img.black != 0f) {
+            // marca d'água desbotada: contraste e brilho como no Word
+            float g = img.gain, off = (0.5f - 0.5f * g + img.black) * 255f;
+            paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[]{
+                    g, 0, 0, 0, off,
+                    0, g, 0, 0, off,
+                    0, 0, g, 0, off,
+                    0, 0, 0, 1, 0}));
+        }
+        if (img.alpha < 1f) paint.setAlpha(Math.round(255 * img.alpha));
+        c.drawBitmap(b, src, new RectF(x, y, x + w, y + h), paint);
     }
 
     static Bitmap decode(byte[] data, float targetSide) {

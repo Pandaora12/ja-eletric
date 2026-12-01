@@ -1619,6 +1619,14 @@ public class DocxParser {
                 String path = part.rels.get(Util.attrQ(p, "r:embed"));
                 if (path != null) img.data = zip.get(path);
                 gotBlip = img.data != null;
+            } else if (n.equals("lum") && gotBlip) {
+                // brilho/contraste (ex.: "desbotar" = +70% / −70%)
+                float bright = spct(attr(p, "bright")), contrast = spct(attr(p, "contrast"));
+                img.gain = Math.max(0.05f, 1f + contrast);
+                img.black = bright / 2f;
+            } else if (n.equals("alphaModFix") && gotBlip) {
+                String amt = attr(p, "amt");
+                if (amt != null) img.alpha = Math.max(0f, Math.min(1f, spct(amt)));
             } else if (n.equals("srcRect")) {
                 img.cropL = pct(attr(p, "l"));
                 img.cropT = pct(attr(p, "t"));
@@ -1670,18 +1678,18 @@ public class DocxParser {
             String n = ln(p.getName());
             if ((n.equals("shape") || n.equals("rect")) && img.w == 0) {
                 String style = attr(p, "style");
-                if (style != null) {
-                    for (String kv : style.split(";")) {
-                        String[] parts = kv.split(":");
-                        if (parts.length != 2) continue;
-                        float v = cssLen(parts[1].trim());
-                        if (parts[0].trim().equals("width")) img.w = v;
-                        else if (parts[0].trim().equals("height")) img.h = v;
-                    }
-                }
+                if (style != null) vmlStyle(img, style);
+            } else if (n.equals("wrap")) {
+                // w10:wrap: o texto contorna a forma
+                String type = attr(p, "type");
+                if (type != null && !type.equals("none")) img.wrapNone = false;
             } else if (n.equals("imagedata")) {
                 String path = part.rels.get(Util.attrQ(p, "r:id"));
                 if (path != null) img.data = zip.get(path);
+                // marca d'água "desbotada" do Word: gain (contraste) e blacklevel (brilho)
+                String gain = attr(p, "gain"), black = attr(p, "blacklevel");
+                if (gain != null) img.gain = vmlFixed(gain, 1f);
+                if (black != null) img.black = vmlFixed(black, 0f);
             } else if (n.equals("txbxContent")) {
                 List<RDoc.Block> blocks = new ArrayList<RDoc.Block>();
                 parseBlocks(p, part, null, blocks);
@@ -1690,6 +1698,61 @@ public class DocxParser {
         }
         if (img.data == null && img.textBox == null) return null;
         return img;
+    }
+
+    /** Número VML: "19661f" = 19661/65536; também aceita decimais (".5"). */
+    static float vmlFixed(String v, float def) {
+        try {
+            v = v.trim();
+            if (v.endsWith("f")) return Integer.parseInt(v.substring(0, v.length() - 1)) / 65536f;
+            return Float.parseFloat(v);
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    /**
+     * Estilo de uma forma VML (formato antigo do Word, usado nas marcas d'água):
+     * tamanho, posição absoluta, alinhamento e ordem (z-index negativo = atrás do texto).
+     */
+    private static void vmlStyle(RDoc.Image img, String style) {
+        boolean absolute = false;
+        String posH = null, posV = null, relH = null, relV = null;
+        float ml = 0, mt = 0;
+        long z = 0;
+        for (String kv : style.split(";")) {
+            int c = kv.indexOf(':');
+            if (c < 0) continue;
+            String k = kv.substring(0, c).trim().toLowerCase(java.util.Locale.ROOT), v = kv.substring(c + 1).trim();
+            if (k.equals("width")) img.w = cssLen(v);
+            else if (k.equals("height")) img.h = cssLen(v);
+            else if (k.equals("position")) absolute = v.equalsIgnoreCase("absolute");
+            else if (k.equals("margin-left") || k.equals("left")) ml = cssLen(v);
+            else if (k.equals("margin-top") || k.equals("top")) mt = cssLen(v);
+            else if (k.equals("z-index")) {
+                try {
+                    z = Long.parseLong(v);
+                } catch (NumberFormatException ignored) {
+                }
+            } else if (k.equals("mso-position-horizontal")) posH = v.toLowerCase(java.util.Locale.ROOT);
+            else if (k.equals("mso-position-vertical")) posV = v.toLowerCase(java.util.Locale.ROOT);
+            else if (k.equals("mso-position-horizontal-relative")) relH = v.toLowerCase(java.util.Locale.ROOT);
+            else if (k.equals("mso-position-vertical-relative")) relV = v.toLowerCase(java.util.Locale.ROOT);
+        }
+        if (!absolute) return;
+        img.anchor = true;
+        img.wrapNone = true;
+        img.behind = z < 0;
+        img.offX = ml;
+        img.offY = mt;
+        if (posH != null && !posH.equals("absolute")) img.alignH = posH.equals("center") ? "center" : posH.equals("right") || posH.equals("outside") ? "right" : "left";
+        if (posV != null && !posV.equals("absolute")) img.alignV = posV.equals("center") ? "center" : posV.equals("bottom") || posV.equals("outside") ? "bottom" : "top";
+        img.relH = relH == null || relH.equals("text") ? "column" : relH.equals("char") ? "character"
+                : relH.equals("left-margin-area") || relH.equals("inner-margin-area") ? "leftMargin"
+                : relH.equals("right-margin-area") || relH.equals("outer-margin-area") ? "rightMargin" : relH;
+        img.relV = relV == null || relV.equals("text") || relV.equals("line") ? "paragraph"
+                : relV.equals("top-margin-area") || relV.equals("inner-margin-area") ? "topMargin"
+                : relV.equals("bottom-margin-area") || relV.equals("outer-margin-area") ? "bottomMargin" : relV;
     }
 
     // ================================================================== util
@@ -1819,6 +1882,16 @@ public class DocxParser {
         if (v == null) return 0;
         try {
             return Long.parseLong(v.trim()) / 12700f;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** Porcentagem com sinal em milésimos de % ("-70000" = −0,7). */
+    private static float spct(String v) {
+        if (v == null) return 0;
+        try {
+            return Integer.parseInt(v.trim()) / 100000f;
         } catch (NumberFormatException e) {
             return 0;
         }

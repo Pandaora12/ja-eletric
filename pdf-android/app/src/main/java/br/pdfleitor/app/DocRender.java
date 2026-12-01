@@ -25,7 +25,7 @@ import br.pdfleitor.core.rich.RDoc;
 public final class DocRender {
 
     /** Muda quando o motor de layout muda (invalida o cache). */
-    static final int VERSION = 4;
+    static final int VERSION = 5;
 
     public interface Progress {
         void onProgress(String msg);
