@@ -1,0 +1,5 @@
+Fontes de documento (métricas compatíveis com as fontes do Office), SIL Open Font License 1.1:
+- Carlito (compatível com Calibri) — Copyright (c) 2010-2013 by tyPoland Lukasz Dziedzic
+- Caladea (compatível com Cambria) — Copyright 2012 Huerta Tipográfica
+- Liberation Sans / Serif / Mono 2.x (compatíveis com Arial / Times New Roman / Courier New) — Copyright (c) 2012 Red Hat, Inc.
+Subconjunto latino + grego, sem hinting. Nenhuma outra alteração.
