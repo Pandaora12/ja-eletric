@@ -36,6 +36,10 @@ final class SheetPainter {
         colX = new float[cols + 1];
         rowY = new float[rows + 1];
         for (int c = 0; c < cols; c++) colX[c + 1] = colX[c] + s.colWidth(c);
+        for (int[] m : s.merges) {
+            mergeIndex.put(Sheets.Sheet.key(m[0], m[1]), m);
+        }
+        autoFitRows();
         for (int r = 0; r < rows; r++) rowY[r + 1] = rowY[r] + s.rowHeight(r);
         grid.setColor(0xFFD9D9D9);
         grid.setStrokeWidth(0.5f);
@@ -44,6 +48,35 @@ final class SheetPainter {
             for (int r = m[0]; r <= m[2]; r++)
                 for (int c = m[1]; c <= m[3]; c++)
                     if (r != m[0] || c != m[1]) covered.add(Sheets.Sheet.key(r, c));
+        }
+    }
+
+    /** Como o Excel: linhas sem altura gravada crescem para caber texto quebrado ou fontes maiores. */
+    private void autoFitRows() {
+        Map<Integer, Float> need = new HashMap<Integer, Float>();
+        TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
+        for (Map.Entry<Long, Sheets.Cell> e : s.cells.entrySet()) {
+            int r = (int) (e.getKey() >> 20), col = (int) (e.getKey() & 0xFFFFF);
+            if (s.fixedRows.contains(r) || r >= rows) continue;
+            Sheets.Cell cell = e.getValue();
+            if (cell.text.isEmpty()) continue;
+            int[] m = mergeIndex.get(e.getKey());
+            if (m != null && m[2] > m[0]) continue; // mesclagens verticais não ajustam
+            Sheets.Style st = cell.style;
+            tp.setTypeface(FontBook.get(st.font, st.bold, st.italic));
+            tp.setTextSize(st.size * 4);
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            float h = (fm.descent - fm.ascent) / 4f * 1.1f + 2f;
+            if (st.wrap && col < cols) {
+                float w = (m != null ? colX[Math.min(cols, m[3] + 1)] - colX[col] : s.colWidth(col)) - 4f;
+                StaticLayout l = DocxRenderer.build(cell.text, tp, Math.max(4, Math.round(w * 4)), Layout.Alignment.ALIGN_NORMAL, false);
+                h = l.getHeight() / 4f + 3f;
+            }
+            Float cur = need.get(r);
+            if (cur == null || h > cur) need.put(r, h);
+        }
+        for (Map.Entry<Integer, Float> e : need.entrySet()) {
+            if (e.getValue() > s.defRowH + 0.5f) s.rowH.put(e.getKey(), e.getValue());
         }
     }
 
@@ -104,6 +137,15 @@ final class SheetPainter {
                     c.drawRect(x0 + 0.3f, y0 + 0.3f, x1 - 0.3f, y1 - 0.3f, fill);
                 }
             }
+        }
+        // mesclagens cuja célula de origem está fora da área (ex.: título que atravessa páginas)
+        for (int[] m : s.merges) {
+            boolean originIn = m[0] >= r0 && m[0] <= r1 && m[1] >= c0 && m[1] <= c1;
+            if (originIn || m[2] < r0 || m[0] > r1 || m[3] < c0 || m[1] > c1) continue;
+            Sheets.Cell cell = s.cell(m[0], m[1]);
+            if (cell == null || cell.style.fill == 0) continue;
+            fill.setColor(cell.style.fill);
+            c.drawRect(colX[m[1]], rowY[m[0]], colX[Math.min(cols, m[3] + 1)], rowY[Math.min(rows, m[2] + 1)], fill);
         }
         // 3) texto (inclui células à esquerda cujo texto transborda para a área)
         int cs = Math.max(0, c0 - 12);

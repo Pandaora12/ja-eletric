@@ -69,6 +69,11 @@ public final class Sheets {
         public final Map<Integer, Style> rowStyle = new HashMap<Integer, Style>();
         public int maxRow = -1, maxCol = -1;
         public boolean gridlines = true, printGridlines, landscape, fitToWidth;
+        /** Escala de impressão (pageSetup scale) e margens (pt); -1 = padrão do Excel. */
+        public float printScale = 1f;
+        public float mLeft = -1, mRight = -1, mTop = -1, mBottom = -1;
+        /** Linhas com altura gravada no arquivo (as demais se ajustam ao conteúdo). */
+        public final java.util.Set<Integer> fixedRows = new java.util.HashSet<Integer>();
         public int freezeRows, freezeCols;
         public Style defStyle = new Style();
 
@@ -443,9 +448,13 @@ public final class Sheets {
                         row = DocxParser.intv(attr(p, "r"), row + 2) - 1;
                         inRow = true;
                         nextCol = 0;
-                        if ("1".equals(attr(p, "hidden")) || "true".equals(attr(p, "hidden"))) s.rowH.put(row, 0f);
-                        else if (attr(p, "ht") != null && ("1".equals(attr(p, "customHeight")) || "true".equals(attr(p, "customHeight"))
-                                || attr(p, "ht") != null)) s.rowH.put(row, DocxParser.floatv(attr(p, "ht"), s.defRowH));
+                        if ("1".equals(attr(p, "hidden")) || "true".equals(attr(p, "hidden"))) {
+                            s.rowH.put(row, 0f);
+                            s.fixedRows.add(row);
+                        } else if (attr(p, "ht") != null) {
+                            s.rowH.put(row, DocxParser.floatv(attr(p, "ht"), s.defRowH));
+                            s.fixedRows.add(row);
+                        }
                         if ("1".equals(attr(p, "customFormat")) && attr(p, "s") != null) s.rowStyle.put(row, style(DocxParser.intv(attr(p, "s"), 0)));
                     } else if (n.equals("c") && inRow) {
                         cellRef = attr(p, "r");
@@ -462,9 +471,16 @@ public final class Sheets {
                     } else if (n.equals("mergeCell")) {
                         int[] m = range(attr(p, "ref"));
                         if (m != null) s.merges.add(m);
+                    } else if (n.equals("pageMargins")) {
+                        s.mLeft = DocxParser.floatv(attr(p, "left"), 0.7f) * 72;
+                        s.mRight = DocxParser.floatv(attr(p, "right"), 0.7f) * 72;
+                        s.mTop = DocxParser.floatv(attr(p, "top"), 0.75f) * 72;
+                        s.mBottom = DocxParser.floatv(attr(p, "bottom"), 0.75f) * 72;
                     } else if (n.equals("pageSetup")) {
                         if ("landscape".equals(attr(p, "orientation"))) s.landscape = true;
-                        if ("1".equals(attr(p, "fitToWidth"))) s.fitToWidth = true;
+                        String sc = attr(p, "scale");
+                        if (sc != null) s.printScale = Math.max(0.1f, Math.min(4f, DocxParser.floatv(sc, 100) / 100f));
+                        if ("0".equals(attr(p, "fitToWidth"))) s.fitToWidth = false;
                     } else if (n.equals("pageSetUpPr")) {
                         if ("1".equals(attr(p, "fitToPage")) || "true".equals(attr(p, "fitToPage"))) s.fitToWidth = true;
                     } else if (n.equals("printOptions")) {

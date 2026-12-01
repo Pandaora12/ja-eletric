@@ -60,19 +60,21 @@ final class SheetRender {
 
     static void render(Sheets.Book book, boolean letter, PageSink sink, DocRender.Progress p) throws IOException {
         float pw = letter ? 612 : 595.3f, ph = letter ? 792 : 841.9f;
-        float mL = 50.4f, mR = 50.4f, mT = 54, mB = 54; // margens padrão do Excel
         boolean any = false;
         for (Sheets.Sheet s : book.sheets) {
             if (s.maxRow < 0 || s.maxCol < 0) continue;
             any = true;
             if (p != null) p.onProgress("Paginando “" + s.name + "”…");
             SheetPainter sp = new SheetPainter(s, 0, 0);
-            float usedW = sp.usedWidth(), usedH = sp.usedHeight();
-            boolean land = s.landscape || usedW > (pw - mL - mR) * 1.05f;
+            float usedW = sp.usedWidth();
+            // regras de impressão do Excel: orientação, margens e escala gravadas no arquivo
+            float mL = s.mLeft >= 0 ? s.mLeft : 50.4f, mR = s.mRight >= 0 ? s.mRight : 50.4f;
+            float mT = s.mTop >= 0 ? s.mTop : 54, mB = s.mBottom >= 0 ? s.mBottom : 54;
+            boolean land = s.landscape;
             float w = land ? ph : pw, h = land ? pw : ph;
             float cw = w - mL - mR, ch = h - mT - mB;
-            float scale = 1f;
-            if (s.fitToWidth || (usedW > cw && usedW < cw * 1.6f)) scale = Math.min(1f, cw / usedW);
+            float scale = s.printScale;
+            if (s.fitToWidth) scale = Math.min(1f, cw / Math.max(1, usedW));
             // faixas de colunas que cabem na largura
             List<int[]> colBands = new ArrayList<int[]>();
             int c = 0;
