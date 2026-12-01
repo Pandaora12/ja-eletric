@@ -588,21 +588,35 @@ public class PdfText {
             }
         }
         if (catalog == null) return;
-        walkPages(dict(catalog.get("Pages")), null, 0);
+        walkPages(dict(catalog.get("Pages")), null, null, 0);
     }
 
-    private void walkPages(Map<String, Object> node, Object inheritedRes, int depth) {
+    private void walkPages(Map<String, Object> node, Object inheritedRes, Object inheritedBox, int depth) {
         if (node == null || depth > 64 || pages.size() > 100000) return;
         Object res = node.containsKey("Resources") ? node.get("Resources") : inheritedRes;
+        Object box = node.containsKey("MediaBox") ? node.get("MediaBox") : inheritedBox;
         List<Object> kids = array(node.get("Kids"));
         String type = nameOf(node.get("Type"));
         if (kids != null && !"Page".equals(type)) {
-            for (Object k : kids) walkPages(dict(k), res, depth + 1);
+            for (Object k : kids) walkPages(dict(k), res, box, depth + 1);
         } else {
             Map<String, Object> page = new HashMap<String, Object>(node);
             if (res != null) page.put("Resources", res);
+            if (box != null) page.put("MediaBox", box);
             pages.add(page);
         }
+    }
+
+    /** Caixa da página {x0, y0, x1, y1} em pontos e a rotação. */
+    public double[] pageBox(int i) {
+        double[] b = {0, 0, 612, 792, 0};
+        if (i < 0 || i >= pages.size()) return b;
+        List<Object> mb = array(pages.get(i).get("MediaBox"));
+        if (mb != null && mb.size() == 4) {
+            for (int k = 0; k < 4; k++) b[k] = numR(mb.get(k), b[k]);
+        }
+        b[4] = intOf(pages.get(i).get("Rotate"), 0);
+        return b;
     }
 
     // ================================================================== filtros
@@ -851,7 +865,8 @@ public class PdfText {
         double missingWidth = 500;
         Map<Integer, Double> cidWidths;
         double defaultCid = 1000;
-        boolean bold;
+        boolean bold, italic;
+        String family;
         boolean symbolic;
         boolean unicodeCodes; // códigos já são Unicode (CMaps UCS2)
         boolean type3;
@@ -920,6 +935,8 @@ public class PdfText {
         if (base != null) {
             String lb = base.toLowerCase();
             f.bold = lb.contains("bold") || lb.contains("black") || lb.contains("heavy") || lb.contains("semibold");
+            f.italic = lb.contains("italic") || lb.contains("oblique");
+            f.family = family(base);
             if (lb.contains("symbol") || lb.contains("dingbat") || lb.contains("wingding")) f.symbolic = true;
         }
         Object tu = resolve(d.get("ToUnicode"));
@@ -1017,6 +1034,7 @@ public class PdfText {
     private void checkDescriptor(Font f, Map<String, Object> fd) {
         int flags = intOf(fd.get("Flags"), 0);
         if ((flags & (1 << 18)) != 0) f.bold = true;
+        if ((flags & 64) != 0 || Math.abs(numR(fd.get("ItalicAngle"), 0)) > 0.5) f.italic = true;
         double weight = numR(fd.get("FontWeight"), 0);
         if (weight >= 600) f.bold = true;
         String fn = nameOf(fd.get("FontName"));
@@ -1143,7 +1161,10 @@ public class PdfText {
     static final class Chunk {
         double x, y, endX, size;
         final StringBuilder text = new StringBuilder();
-        boolean bold;
+        boolean bold, italic;
+        String font;
+        int color = 0xFF000000;
+        int vert;
         int order;
     }
 
@@ -1158,9 +1179,14 @@ public class PdfText {
         double[] ctm = {1, 0, 0, 1, 0, 0};
         Font font;
         double fs = 12, tc, tw, th = 1, tl, rise;
+        int fill = 0xFF000000, stroke = 0xFF000000;
+        double lw = 1;
 
         Gs copy() {
             Gs g = new Gs();
+            g.fill = fill;
+            g.stroke = stroke;
+            g.lw = lw;
             g.ctm = ctm.clone();
             g.font = font;
             g.fs = fs;
@@ -1185,6 +1211,10 @@ public class PdfText {
         Chunk cur = null;
         Map<String, Object> fonts = res == null ? null : dict(res.get("Font"));
         Map<String, Object> xobjs = res == null ? null : dict(res.get("XObject"));
+        List<double[]> pRects = new ArrayList<double[]>(), pSegs = new ArrayList<double[]>();
+        double[] cp = null, sp0 = null;
+        boolean curves = false;
+        double[] pb = {1e9, 1e9, -1e9, -1e9};
         int guard = 0;
         while (guard++ < 5000000) {
             Object t = lx.token();
@@ -1213,6 +1243,168 @@ public class PdfText {
                                     num(ops.get(o + 3)), num(ops.get(o + 4)), num(ops.get(o + 5))};
                             gs.ctm = mul(m, gs.ctm);
                         }
+                        break;
+                    case "g":
+                    case "rg":
+                    case "k":
+                    case "sc":
+                    case "scn": {
+                        int nn = 0;
+                        while (nn < ops.size() && nn < 4 && (ops.get(ops.size() - 1 - nn) instanceof Long || ops.get(ops.size() - 1 - nn) instanceof Double)) nn++;
+                        if (op.equals("g")) nn = Math.min(nn, 1);
+                        else if (op.equals("rg")) nn = Math.min(nn, 3);
+                        int o = ops.size() - nn;
+                        int col = gs.fill;
+                        if (nn == 1) {
+                            int v = clamp255(num(ops.get(o)));
+                            col = 0xFF000000 | (v << 16) | (v << 8) | v;
+                        } else if (nn == 3) {
+                            col = 0xFF000000 | (clamp255(num(ops.get(o))) << 16) | (clamp255(num(ops.get(o + 1))) << 8) | clamp255(num(ops.get(o + 2)));
+                        } else if (nn == 4) {
+                            double c = num(ops.get(o)), m = num(ops.get(o + 1)), yy = num(ops.get(o + 2)), kk = num(ops.get(o + 3));
+                            col = 0xFF000000 | (clamp255((1 - c) * (1 - kk)) << 16) | (clamp255((1 - m) * (1 - kk)) << 8) | clamp255((1 - yy) * (1 - kk));
+                        }
+                        if (col != gs.fill) {
+                            gs.fill = col;
+                            cur = null;
+                        }
+                        break;
+                    }
+                    case "G":
+                    case "RG":
+                    case "K":
+                    case "SC":
+                    case "SCN": {
+                        int nn = 0;
+                        while (nn < ops.size() && nn < 4 && (ops.get(ops.size() - 1 - nn) instanceof Long || ops.get(ops.size() - 1 - nn) instanceof Double)) nn++;
+                        if (op.equals("G")) nn = Math.min(nn, 1);
+                        else if (op.equals("RG")) nn = Math.min(nn, 3);
+                        int o = ops.size() - nn;
+                        if (nn == 1) {
+                            int v = clamp255(num(ops.get(o)));
+                            gs.stroke = 0xFF000000 | (v << 16) | (v << 8) | v;
+                        } else if (nn == 3) {
+                            gs.stroke = 0xFF000000 | (clamp255(num(ops.get(o))) << 16) | (clamp255(num(ops.get(o + 1))) << 8) | clamp255(num(ops.get(o + 2)));
+                        } else if (nn == 4) {
+                            double c = num(ops.get(o)), m = num(ops.get(o + 1)), yy = num(ops.get(o + 2)), kk = num(ops.get(o + 3));
+                            gs.stroke = 0xFF000000 | (clamp255((1 - c) * (1 - kk)) << 16) | (clamp255((1 - m) * (1 - kk)) << 8) | clamp255((1 - yy) * (1 - kk));
+                        }
+                        break;
+                    }
+                    case "w":
+                        if (!ops.isEmpty()) gs.lw = num(ops.get(ops.size() - 1));
+                        break;
+                    case "re":
+                        if (segSink != null && ops.size() >= 4) {
+                            int o = ops.size() - 4;
+                            double rx = num(ops.get(o)), ry = num(ops.get(o + 1)), rw = num(ops.get(o + 2)), rh = num(ops.get(o + 3));
+                            double[] a = tp(gs.ctm, rx, ry), b = tp(gs.ctm, rx + rw, ry + rh);
+                            pRects.add(new double[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])});
+                            cp = tp(gs.ctm, rx, ry);
+                            sp0 = cp;
+                        }
+                        break;
+                    case "m":
+                        if (segSink != null && ops.size() >= 2) {
+                            cp = tp(gs.ctm, num(ops.get(ops.size() - 2)), num(ops.get(ops.size() - 1)));
+                            sp0 = cp;
+                            pb[0] = Math.min(pb[0], cp[0]);
+                            pb[1] = Math.min(pb[1], cp[1]);
+                            pb[2] = Math.max(pb[2], cp[0]);
+                            pb[3] = Math.max(pb[3], cp[1]);
+                        }
+                        break;
+                    case "l":
+                        if (segSink != null && ops.size() >= 2 && cp != null) {
+                            double[] np = tp(gs.ctm, num(ops.get(ops.size() - 2)), num(ops.get(ops.size() - 1)));
+                            pSegs.add(new double[]{cp[0], cp[1], np[0], np[1]});
+                            cp = np;
+                            pb[0] = Math.min(pb[0], cp[0]);
+                            pb[1] = Math.min(pb[1], cp[1]);
+                            pb[2] = Math.max(pb[2], cp[0]);
+                            pb[3] = Math.max(pb[3], cp[1]);
+                        }
+                        break;
+                    case "c":
+                    case "v":
+                    case "y":
+                        curves = true;
+                        if (segSink != null && ops.size() >= 2) {
+                            cp = tp(gs.ctm, num(ops.get(ops.size() - 2)), num(ops.get(ops.size() - 1)));
+                            pb[0] = Math.min(pb[0], cp[0]);
+                            pb[1] = Math.min(pb[1], cp[1]);
+                            pb[2] = Math.max(pb[2], cp[0]);
+                            pb[3] = Math.max(pb[3], cp[1]);
+                        }
+                        break;
+                    case "h":
+                        if (segSink != null && cp != null && sp0 != null && (cp[0] != sp0[0] || cp[1] != sp0[1]))
+                            pSegs.add(new double[]{cp[0], cp[1], sp0[0], sp0[1]});
+                        cp = sp0;
+                        break;
+                    case "S":
+                    case "s":
+                    case "f":
+                    case "F":
+                    case "f*":
+                    case "B":
+                    case "B*":
+                    case "b":
+                    case "b*":
+                    case "n":
+                        if (segSink != null && curves && !op.equals("n") && !op.equals("S") && !op.equals("s") && pb[2] > pb[0]) {
+                            // forma com curvas preenchida (não reproduzível como texto)
+                            if (gs.fill != 0xFFFFFFFF) curveSink.add(new double[]{pb[0], pb[1], pb[2], pb[3], gs.fill});
+                        }
+                        pb[0] = pb[1] = 1e9;
+                        pb[2] = pb[3] = -1e9;
+                        if (segSink != null && !op.equals("n") && !curves && segSink.size() < 20000) {
+                            boolean stroke = op.equals("S") || op.equals("s") || op.startsWith("B") || op.startsWith("b");
+                            boolean fillOp = !op.equals("S") && !op.equals("s");
+                            double scale = Math.sqrt(Math.abs(gs.ctm[0] * gs.ctm[3] - gs.ctm[1] * gs.ctm[2]));
+                            double lw = Math.max(0.25, gs.lw * scale);
+                            if (op.equals("s") && cp != null && sp0 != null) pSegs.add(new double[]{cp[0], cp[1], sp0[0], sp0[1]});
+                            for (double[] r : pRects) {
+                                double rw = r[2] - r[0], rh = r[3] - r[1];
+                                if (fillOp && (rh <= 2.5 || rw <= 2.5)) {
+                                    // retângulo fino preenchido = linha
+                                    if (rh <= rw) segSink.add(new double[]{r[0], (r[1] + r[3]) / 2, r[2], (r[1] + r[3]) / 2, Math.max(0.25, rh), gs.fill});
+                                    else segSink.add(new double[]{(r[0] + r[2]) / 2, r[1], (r[0] + r[2]) / 2, r[3], Math.max(0.25, rw), gs.fill});
+                                } else if (fillOp) {
+                                    fillSink.add(new double[]{r[0], r[1], r[2], r[3], gs.fill});
+                                }
+                                if (stroke) {
+                                    segSink.add(new double[]{r[0], r[1], r[2], r[1], lw, gs.stroke});
+                                    segSink.add(new double[]{r[0], r[3], r[2], r[3], lw, gs.stroke});
+                                    segSink.add(new double[]{r[0], r[1], r[0], r[3], lw, gs.stroke});
+                                    segSink.add(new double[]{r[2], r[1], r[2], r[3], lw, gs.stroke});
+                                }
+                            }
+                            if (stroke) {
+                                for (double[] sg : pSegs) segSink.add(new double[]{sg[0], sg[1], sg[2], sg[3], lw, gs.stroke});
+                            } else if (pSegs.size() == 4 && pRects.isEmpty()) {
+                                // retângulo desenhado com linhas e preenchido
+                                double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+                                boolean axis = true;
+                                for (double[] sg : pSegs) {
+                                    if (Math.abs(sg[0] - sg[2]) > 0.5 && Math.abs(sg[1] - sg[3]) > 0.5) axis = false;
+                                    x0 = Math.min(x0, Math.min(sg[0], sg[2]));
+                                    x1 = Math.max(x1, Math.max(sg[0], sg[2]));
+                                    y0 = Math.min(y0, Math.min(sg[1], sg[3]));
+                                    y1 = Math.max(y1, Math.max(sg[1], sg[3]));
+                                }
+                                if (axis) {
+                                    if (y1 - y0 <= 2.5) segSink.add(new double[]{x0, (y0 + y1) / 2, x1, (y0 + y1) / 2, Math.max(0.25, y1 - y0), gs.fill});
+                                    else if (x1 - x0 <= 2.5) segSink.add(new double[]{(x0 + x1) / 2, y0, (x0 + x1) / 2, y1, Math.max(0.25, x1 - x0), gs.fill});
+                                    else fillSink.add(new double[]{x0, y0, x1, y1, gs.fill});
+                                }
+                            }
+                        }
+                        pRects.clear();
+                        pSegs.clear();
+                        cp = null;
+                        sp0 = null;
+                        curves = false;
                         break;
                     case "BT":
                         tm = new double[]{1, 0, 0, 1, 0, 0};
@@ -1308,7 +1500,9 @@ public class PdfText {
                     case "Do":
                         if (!ops.isEmpty() && ops.get(ops.size() - 1) instanceof Name && xobjs != null) {
                             Object xo = resolve(xobjs.get(((Name) ops.get(ops.size() - 1)).v));
-                            if (xo instanceof Stream && "Form".equals(nameOf(((Stream) xo).dict.get("Subtype")))) {
+                            if (xo instanceof Stream && imgSink != null && "Image".equals(nameOf(((Stream) xo).dict.get("Subtype")))) {
+                                addImage((Stream) xo, gs.ctm);
+                            } else if (xo instanceof Stream && "Form".equals(nameOf(((Stream) xo).dict.get("Subtype")))) {
                                 Stream xs = (Stream) xo;
                                 Gs g2 = gs.copy();
                                 List<Object> mat = array(xs.dict.get("Matrix"));
@@ -1374,6 +1568,9 @@ public class PdfText {
                     cur.y = y;
                     cur.size = size;
                     cur.bold = f.bold;
+                    cur.italic = f.italic;
+                    cur.font = f.family;
+                    cur.color = gs.fill;
                     cur.order = chunkOrder++;
                     out.add(cur);
                 }
@@ -1394,12 +1591,130 @@ public class PdfText {
 
     public static final class Line {
         public String text;
-        public double y, size, x;
+        public double y, size, x, endX;
         public boolean bold;
+        /** Trechos com estilo (a concatenação dos textos é igual a text). */
+        public final List<Span> spans = new ArrayList<Span>();
+    }
+
+    public static final class Span {
+        public String text;
+        public double x, endX;
+        /** 0 normal, 1 sobrescrito, 2 subscrito */
+        public int vert;
+        public double size;
+        public boolean bold, italic, underline;
+        public String font;
+        public int color;
+        /** Cor de fundo (realce) ARGB; 0 = nenhuma. */
+        public int bg;
+    }
+
+    /** Imagem embutida na página (coordenadas do PDF, origem embaixo à esquerda). */
+    public static final class Img {
+        public double x, y, w, h;
+        public byte[] data;
+        public String mime;
+        public int pw, ph;
+    }
+
+    private List<Img> imgSink;
+    private List<double[]> segSink, fillSink, curveSink;
+    /** Formas com curvas preenchidas {x0,y0,x1,y1,cor} da última página. */
+    public List<double[]> lastCurves = new ArrayList<double[]>();
+    /** Linhas retas {x1,y1,x2,y2,espessura,cor} e áreas preenchidas {x0,y0,x1,y1,cor} da última página. */
+    public List<double[]> lastSegs = new ArrayList<double[]>(), lastFills = new ArrayList<double[]>();
+
+    private static double[] tp(double[] m, double x, double y) {
+        return new double[]{x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]};
+    }
+    /** Imagens da última página lida com lines(i, true). */
+    public List<Img> lastImages = new ArrayList<Img>();
+
+    static int clamp255(double v) {
+        return (int) Math.max(0, Math.min(255, Math.round(v * 255)));
+    }
+
+    /** Nome legível da família a partir do BaseFont ("ABCDEF+TimesNewRomanPS-BoldMT" → "Times New Roman"). */
+    static String family(String base) {
+        String n = base;
+        int plus = n.indexOf('+');
+        if (plus == 6) n = n.substring(7);
+        int cut = n.length();
+        for (int i = 1; i < n.length(); i++) {
+            char c = n.charAt(i);
+            if (c == '-' || c == ',' || c == '_') {
+                cut = i;
+                break;
+            }
+        }
+        n = n.substring(0, cut);
+        n = n.replaceAll("(PSMT|PS|MT|Std|Pro|LT)$", "");
+        String l = n.toLowerCase();
+        if (l.equals("helvetica") || l.startsWith("arial")) return "Arial";
+        if (l.equals("times") || l.startsWith("timesnewroman") || l.startsWith("times new roman")) return "Times New Roman";
+        if (l.equals("courier") || l.startsWith("couriernew")) return "Courier New";
+        if (l.startsWith("symbol") || l.startsWith("zapf")) return null;
+        if (l.startsWith("carlito")) return "Calibri";
+        if (l.startsWith("caladea")) return "Cambria";
+        if (l.startsWith("liberationsans") || l.startsWith("liberation sans")) return "Arial";
+        if (l.startsWith("liberationserif") || l.startsWith("liberation serif")) return "Times New Roman";
+        if (l.startsWith("liberationmono") || l.startsWith("liberation mono")) return "Courier New";
+        if (n.indexOf(' ') < 0) n = n.replaceAll("(?<=[a-z])(?=[A-Z])", " ");
+        n = n.replaceAll("(?i)\\s+(regular|roman|book|medium)$", "");
+        return n.trim().length() == 0 ? null : n.trim();
+    }
+
+    private void addImage(Stream st, double[] ctm) {
+        try {
+            if (imgSink.size() > 200) return;
+            double[][] pts = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+            double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+            for (double[] pt : pts) {
+                double x = pt[0] * ctm[0] + pt[1] * ctm[2] + ctm[4];
+                double y = pt[0] * ctm[1] + pt[1] * ctm[3] + ctm[5];
+                minX = Math.min(minX, x);
+                maxX = Math.max(maxX, x);
+                minY = Math.min(minY, y);
+                maxY = Math.max(maxY, y);
+            }
+            if (maxX - minX < 6 || maxY - minY < 6) return;
+            Img im = PdfImages.extract(this, st);
+            if (im == null) return;
+            im.x = minX;
+            im.y = minY;
+            im.w = maxX - minX;
+            im.h = maxY - minY;
+            imgSink.add(im);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Linhas de texto de uma página (em ordem de leitura). */
     public List<Line> lines(int pageIndex) {
+        return lines(pageIndex, false);
+    }
+
+    public List<Line> lines(int pageIndex, boolean withImages) {
+        lastImages = new ArrayList<Img>();
+        lastSegs = new ArrayList<double[]>();
+        lastFills = new ArrayList<double[]>();
+        imgSink = withImages ? lastImages : null;
+        segSink = withImages ? lastSegs : null;
+        fillSink = withImages ? lastFills : null;
+        lastCurves = new ArrayList<double[]>();
+        curveSink = withImages ? lastCurves : null;
+        try {
+            return linesImpl(pageIndex);
+        } finally {
+            imgSink = null;
+            segSink = null;
+            fillSink = null;
+            curveSink = null;
+        }
+    }
+
+    private List<Line> linesImpl(int pageIndex) {
         List<Line> result = new ArrayList<Line>();
         if (encrypted || pageIndex < 0 || pageIndex >= pages.size()) return result;
         Map<String, Object> page = pages.get(pageIndex);
@@ -1454,6 +1769,7 @@ public class PdfText {
             }
             line.add(c);
         }
+        mergeScripts(lines);
         for (List<Chunk> l : lines) {
             Collections.sort(l, new Comparator<Chunk>() {
                 @Override
@@ -1465,19 +1781,36 @@ public class PdfText {
             Chunk prev = null;
             double maxSize = 0;
             int boldChars = 0, chars = 0;
+            Line ln = new Line();
             for (Chunk c : l) {
                 String t = c.text.toString();
+                String sep = "";
                 if (prev != null) {
                     if (t.equals(prev.text.toString()) && Math.abs(c.x - prev.x) < c.size * 0.3) continue;
                     double gap = c.x - prev.endX;
                     boolean hasSpace = sb.length() > 0 && sb.charAt(sb.length() - 1) == ' ' || t.startsWith(" ");
                     if (gap > c.size * 1.6) {
-                        while (sb.length() > 0 && sb.charAt(sb.length() - 1) == ' ') sb.setLength(sb.length() - 1);
-                        sb.append("    ");
+                        while (sb.length() > 0 && sb.charAt(sb.length() - 1) == ' ') {
+                            sb.setLength(sb.length() - 1);
+                            trimSpanEnd(ln);
+                        }
+                        sep = "    ";
                         t = t.replaceFirst("^ +", "");
-                    } else if (!hasSpace && gap > c.size * 0.15) sb.append(' ');
+                    } else if (!hasSpace && gap > c.size * 0.15) sep = " ";
                 }
-                sb.append(t);
+                sb.append(sep).append(t);
+                Span sp = new Span();
+                sp.text = sep + t;
+                sp.size = c.size;
+                sp.bold = c.bold;
+                sp.italic = c.italic;
+                sp.font = c.font;
+                sp.color = c.color;
+                sp.x = c.x;
+                sp.endX = c.endX;
+                sp.vert = c.vert;
+                ln.spans.add(sp);
+                ln.endX = Math.max(ln.endX, c.endX);
                 maxSize = Math.max(maxSize, c.size);
                 int n = t.trim().length();
                 chars += n;
@@ -1486,7 +1819,7 @@ public class PdfText {
             }
             String text = clean(sb.toString());
             if (text.trim().isEmpty()) continue;
-            Line ln = new Line();
+            cleanSpans(ln);
             ln.text = text;
             ln.y = l.get(0).y;
             ln.x = l.get(0).x;
@@ -1495,6 +1828,95 @@ public class PdfText {
             result.add(ln);
         }
         return result;
+    }
+
+    private static double maxSize(List<Chunk> l) {
+        double m = 0;
+        for (Chunk c : l) m = Math.max(m, c.size);
+        return m;
+    }
+
+    /** Linhas só com texto pequeno, logo acima/abaixo de outra linha, são sobrescritos/subscritos dela. */
+    private static void mergeScripts(List<List<Chunk>> lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            List<Chunk> l = lines.get(i);
+            double ms = maxSize(l);
+            double minX = 1e9, maxX = -1e9, y = l.get(0).y;
+            for (Chunk c : l) {
+                minX = Math.min(minX, c.x);
+                maxX = Math.max(maxX, c.endX);
+            }
+            for (int d = -1; d <= 1; d += 2) {
+                int j = i + d;
+                if (j < 0 || j >= lines.size()) continue;
+                List<Chunk> o = lines.get(j);
+                double os = maxSize(o);
+                if (ms > os * 0.8) continue;
+                double oy = o.get(0).y, dy = y - oy;
+                if (Math.abs(dy) > os * 0.6 || Math.abs(dy) < os * 0.08) continue;
+                double oMin = 1e9, oMax = -1e9;
+                for (Chunk c : o) {
+                    oMin = Math.min(oMin, c.x);
+                    oMax = Math.max(oMax, c.endX);
+                }
+                if (minX < oMin - os || maxX > oMax + os * 2) continue;
+                for (Chunk c : l) {
+                    c.vert = dy > 0 ? 1 : 2;
+                    c.y = oy;
+                    o.add(c);
+                }
+                lines.remove(i);
+                i--;
+                break;
+            }
+        }
+    }
+
+    private static void trimSpanEnd(Line ln) {
+        for (int i = ln.spans.size() - 1; i >= 0; i--) {
+            Span sp = ln.spans.get(i);
+            if (sp.text.length() > 0) {
+                if (sp.text.endsWith(" ")) sp.text = sp.text.substring(0, sp.text.length() - 1);
+                return;
+            }
+        }
+    }
+
+    /** Aplica a mesma limpeza de clean() trecho a trecho, mantendo a concatenação igual. */
+    private static void cleanSpans(Line ln) {
+        StringBuilder all = new StringBuilder();
+        for (Span sp : ln.spans) {
+            sp.text = cleanChars(sp.text).replaceAll("[ ]{5,}", "    ");
+            all.append(sp.text);
+        }
+        // remove espaços das pontas
+        while (!ln.spans.isEmpty() && ln.spans.get(0).text.trim().length() == 0) ln.spans.remove(0);
+        while (!ln.spans.isEmpty() && ln.spans.get(ln.spans.size() - 1).text.trim().length() == 0)
+            ln.spans.remove(ln.spans.size() - 1);
+        if (ln.spans.isEmpty()) return;
+        Span a = ln.spans.get(0), b = ln.spans.get(ln.spans.size() - 1);
+        a.text = a.text.replaceFirst("^\\s+", "");
+        b.text = b.text.replaceFirst("\\s+$", "");
+    }
+
+    static String cleanChars(String s) {
+        s = s.replace('\u00A0', ' ').replace("\u00AD", "");
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 0xFB00 && c <= 0xFB06) {
+                sb.append(Normalizer.normalize(String.valueOf(c), Normalizer.Form.NFKC));
+            } else if (c == '\t') sb.append(' ');
+            else if (c >= 32 || c == '\n') {
+                if (c == 0xF0B7 || c == 0xF0A7 || c == 0xF0FC || c == 0xF0D8 || c == 0xF076 || c == 0xF0A8 || c == 0xF06E) {
+                    sb.append('•');
+                    continue;
+                }
+                if (c == 0xFFFD || (c >= 0xE000 && c <= 0xF8FF)) continue;
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     static String clean(String s) {

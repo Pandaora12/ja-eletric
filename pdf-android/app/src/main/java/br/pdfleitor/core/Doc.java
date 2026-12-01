@@ -16,6 +16,8 @@ public class Doc {
     public List<Slide> slides;
     /** Sugestão de orientação paisagem (planilhas largas, slides). */
     public boolean landscape;
+    /** Geometria da página em pontos (0 = padrão do escritor). */
+    public float pageW, pageH, marT, marR, marB, marL;
 
     // ------------------------------------------------------------------ blocos
 
@@ -31,6 +33,10 @@ public class Doc {
         public int color;
         /** Família da fonte (null = padrão). */
         public String font;
+        /** 0 normal, 1 sobrescrito, 2 subscrito. */
+        public int vert;
+        /** Fundo (realce) ARGB; 0 = nenhum. */
+        public int bg;
 
         public Run(String text) {
             this.text = text;
@@ -50,6 +56,8 @@ public class Doc {
             r.size = size;
             r.color = color;
             r.font = font;
+            r.vert = vert;
+            r.bg = bg;
             return r;
         }
     }
@@ -69,6 +77,15 @@ public class Doc {
         public String bullet;
         public int bulletColor;
         public String bulletFont;
+        /** true: espaçamentos, entrelinha e recuos acima são exatos (ex.: vindos de um PDF). */
+        public boolean explicit;
+        /** Borda inferior (linha horizontal): cor ARGB (0 = nenhuma) e espessura em pt. */
+        public int borderBottom;
+        public float borderWidth;
+        /** Recuo à direita (pt), usado com explicit. */
+        public float marR;
+        /** Altura de linha exata (pt), usado com explicit; 0 = entrelinha múltipla. */
+        public float exactLine;
 
         public Para() {
         }
@@ -105,6 +122,20 @@ public class Doc {
         public String name;
         public final List<List<String>> rows = new ArrayList<List<String>>();
         public boolean header;
+        // ---- tabela com geometria exata (PDF → Word); colW != null ativa o modo rico
+        public float[] colW, rowH;
+        public float indent, padL = 5.4f, padR = 5.4f;
+        /** Por célula da grade: gridSpan (0 = coberta por mesclagem horizontal). */
+        public int[][] span;
+        /** 0 nenhuma, 1 início, 2 continuação de mesclagem vertical. */
+        public int[][] vMerge;
+        public int[][] fill;
+        /** Bordas [linha][coluna][topo, esquerda, base, direita]: cor (0 = sem borda) e espessura. */
+        public int[][][] bColor;
+        public float[][][] bWidth;
+        public List<Para>[][] cells;
+        public int[][] vAlign;
+        public float spaceBefore;
 
         public int columnCount() {
             int c = 0;
@@ -135,6 +166,13 @@ public class Doc {
         public float widthPt;
         /** true para imagens que representam uma página inteira (PDF rasterizado). */
         public boolean fullPage;
+        /** Posicionamento explícito (PDF → Word). */
+        public boolean explicit;
+        public int align = ALIGN_CENTER;
+        public float spaceBefore, marL;
+        /** Imagem flutuante na posição exata da página (pt a partir do canto superior esquerdo). */
+        public boolean floating;
+        public float absX, absY, heightPt;
 
         public Image(byte[] data, String mime, int w, int h) {
             this.data = data;
@@ -145,6 +183,8 @@ public class Doc {
     }
 
     public static class PageBreak extends Block {
+        /** Se pageW > 0: inicia uma nova seção com esta geometria (pt). */
+        public float pageW, pageH, marT, marR, marB, marL;
     }
 
     // ------------------------------------------------------------------ slides

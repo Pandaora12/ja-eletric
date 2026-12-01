@@ -23,6 +23,7 @@ import java.util.zip.ZipOutputStream;
 import br.pdfleitor.core.Doc;
 import br.pdfleitor.core.Engine;
 import br.pdfleitor.core.Format;
+import br.pdfleitor.core.PdfLayout;
 import br.pdfleitor.core.PdfText;
 import br.pdfleitor.core.Util;
 
@@ -325,40 +326,88 @@ public class Converter {
             List<PdfText.Line> all = new ArrayList<PdfText.Line>();
             int chars = 0;
             boolean anyScanned = false;
+            boolean textOnly = target == Format.TXT || target == Format.CSV || target == Format.XLSX || target == Format.ODS;
+            List<List<PdfText.Img>> pageImgs = new ArrayList<List<PdfText.Img>>();
+            List<double[]> boxes = new ArrayList<double[]>();
+            List<List<double[]>> pageSegs = new ArrayList<List<double[]>>(), pageFills = new ArrayList<List<double[]>>();
+            boolean[] graphic = new boolean[n];
+            boolean anyGraphic = false;
             for (int i = 0; i < n; i++) {
-                if (i % 5 == 0) step("Lendo texto da página " + (i + 1) + " de " + n + "…");
-                List<PdfText.Line> lines = pt.lines(i);
+                if (i % 5 == 0) step("Lendo a página " + (i + 1) + " de " + n + "…");
+                List<PdfText.Line> lines = pt.lines(i, !textOnly);
                 pages.add(lines);
+                pageImgs.add(pt.lastImages);
+                pageSegs.add(pt.lastSegs);
+                pageFills.add(pt.lastFills);
+                boxes.add(pt.pageBox(i));
+                if (!textOnly && PdfLayout.isGraphic(boxes.get(i), pt.lastFills, pt.lastCurves)) {
+                    graphic[i] = true;
+                    anyGraphic = true;
+                }
                 all.addAll(lines);
                 int pc = 0;
                 for (PdfText.Line ln : lines) pc += ln.text.length();
                 chars += pc;
-                if (pc < 20) anyScanned = true;
+                if (pc < 20 && pt.lastImages.isEmpty()) anyScanned = true;
+                if (pc < 20 && !pt.lastImages.isEmpty() && pt.lastImages.get(0).w > 300) anyScanned = true;
             }
             double body = PdfText.predominantSize(all);
-            boolean textOnly = target == Format.TXT || target == Format.CSV || target == Format.XLSX || target == Format.ODS;
             String mode = Prefs.pdfPageImages(ctx);
             if (textOnly && chars == 0) {
                 throw new IOException("Este PDF não tem texto selecionável (parece ser digitalizado/imagem). "
                         + "Converta para Word, PowerPoint ou imagens.");
             }
             List<Doc.Image> imgs = null;
-            if (!textOnly && (mode.equals("always") || (mode.equals("auto") && anyScanned))) {
-                imgs = pageImages(tmp, 110);
+            if (!textOnly && (mode.equals("always") || (mode.equals("auto") && (anyScanned || anyGraphic)))) {
+                step("Preservando páginas com elementos gráficos…");
+                imgs = pageImages(tmp, anyGraphic ? 150 : 110);
             }
             Doc doc = new Doc();
             doc.title = base;
+            PdfLayout.Geo geo = null;
+            PdfLayout.Geo[] geos = null;
+            if (!textOnly) {
+                step("Reconstruindo o layout…");
+                geos = PdfLayout.geometries(boxes, pages, pageImgs);
+                geo = geos.length > 0 ? geos[0] : new PdfLayout.Geo();
+                doc.pageW = (float) geo.pageW;
+                doc.pageH = (float) geo.pageH;
+                doc.marL = (float) geo.mL;
+                doc.marR = (float) geo.mR;
+                doc.marT = (float) geo.mT;
+                doc.marB = (float) geo.mB;
+                doc.landscape = geo.pageW > geo.pageH;
+            }
             for (int i = 0; i < n; i++) {
-                if (i > 0) doc.add(new Doc.PageBreak());
-                List<Doc.Block> paras = PdfText.paragraphs(pages.get(i), body);
+                if (i > 0) {
+                    Doc.PageBreak pb = new Doc.PageBreak();
+                    if (geos != null && geos[i] != geos[i - 1]) {
+                        PdfLayout.Geo gi = geos[i];
+                        pb.pageW = (float) gi.pageW;
+                        pb.pageH = (float) gi.pageH;
+                        pb.marT = (float) gi.mT;
+                        pb.marR = (float) gi.mR;
+                        pb.marB = (float) gi.mB;
+                        pb.marL = (float) gi.mL;
+                    }
+                    doc.add(pb);
+                }
                 int pc = 0;
                 for (PdfText.Line ln : pages.get(i)) pc += ln.text.length();
-                boolean addImg = imgs != null && i < imgs.size() && (mode.equals("always") || pc < 20);
+                // páginas de design (fundos, formas, sombras) mantêm a aparência como imagem da página
+                boolean addImg = imgs != null && i < imgs.size() && (mode.equals("always") || pc < 20 || graphic[i]);
                 if (addImg) {
                     doc.add(imgs.get(i));
-                    if (!paras.isEmpty()) doc.add(new Doc.PageBreak());
+                    if (pc > 0 && !graphic[i]) doc.add(new Doc.PageBreak());
                 }
-                doc.blocks.addAll(paras);
+                if (geo != null && addImg && graphic[i]) {
+                    // a imagem já mostra a página inteira; o texto não é repetido
+                } else if (geo != null) {
+                    doc.blocks.addAll(PdfLayout.page(pages.get(i), addImg ? null : pageImgs.get(i),
+                            addImg ? null : pageSegs.get(i), addImg ? null : pageFills.get(i), boxes.get(i), geos[i], body));
+                } else {
+                    doc.blocks.addAll(PdfText.paragraphs(pages.get(i), body));
+                }
             }
             if (!doc.hasContent()) throw new IOException("Não foi possível extrair conteúdo deste PDF.");
             res.pages = n;
