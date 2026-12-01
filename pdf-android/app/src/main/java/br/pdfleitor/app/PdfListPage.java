@@ -52,7 +52,7 @@ public class PdfListPage extends FrameLayout {
         header.setLayoutParams(new AbsListView.LayoutParams(-1, -2));
 
         FrameLayout top = new FrameLayout(a);
-        top.addView(Ui.header(a, "01 — Biblioteca", "Seus\n*PDFs.*", null));
+        top.addView(Ui.header(a, "01 — Biblioteca", "Seus\n*documentos.*", null));
         ImageView add = Ui.circleButton(a, R.drawable.ic_add, Ui.INK, Ui.BG, 52, "Abrir PDF");
         add.setOnClickListener(new OnClickListener() {
             @Override
@@ -229,7 +229,7 @@ public class PdfListPage extends FrameLayout {
         empty.setPadding(empty.getPaddingLeft(), isEmpty ? Ui.dp(act, 8) : 0, empty.getPaddingRight(), isEmpty ? Ui.dp(act, 40) : 0);
         if (all.isEmpty()) {
             emptyTitle.setText(Ui.rich("Sua estante\nestá *vazia.*"));
-            emptyText.setText("Abra um PDF e ele fica guardado aqui, com a página onde você parou. Nada sai do seu aparelho.");
+            emptyText.setText("Abra um PDF, Word, Excel ou PowerPoint: ele abre do jeito que é e fica guardado aqui, com a página onde você parou. Nada sai do seu aparelho.");
         } else if (favOnly && filter.isEmpty()) {
             emptyTitle.setText(Ui.rich("Nenhum\n*favorito* ainda."));
             emptyText.setText("Toque na estrela de um documento para mantê-lo sempre à mão.");
@@ -257,10 +257,21 @@ public class PdfListPage extends FrameLayout {
         }
     }
 
+    /** Tipos que o leitor abre (sem converter). */
+    static final String[] OPENABLE = {"application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
+            "application/vnd.oasis.opendocument.presentation", "application/epub+zip", "application/rtf", "text/rtf",
+            "text/csv", "text/comma-separated-values", "text/markdown", "text/plain", "text/html",
+            "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"};
+
     private void pick() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("application/pdf");
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, OPENABLE);
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try {
@@ -310,7 +321,7 @@ public class PdfListPage extends FrameLayout {
                         break;
                     case 3:
                         try {
-                            Files.share(act, Files.externalUri(act, e.uri), "application/pdf", e.name);
+                            Files.share(act, Files.externalUri(act, e.uri), Files.mimeOf(e.name), e.name);
                         } catch (Exception ex) {
                             Ui.toast(act, "Não foi possível compartilhar este arquivo.");
                         }
@@ -385,6 +396,7 @@ public class PdfListPage extends FrameLayout {
 
     private class Row extends LinearLayout {
         final ImageView thumb, star;
+        Widgets.FileTag ph;
         final TextView name, meta, pct;
         final Widgets.ProgressLine progress;
         final LinearLayout progRow;
@@ -408,7 +420,7 @@ public class PdfListPage extends FrameLayout {
 
             FrameLayout tf = new FrameLayout(act);
             tf.setBackground(Ui.stroke(Ui.CARD2, Ui.LINE, Math.max(1, Ui.dp(act, 0.8f)), Ui.dp(act, 10)));
-            Widgets.FileTag ph = new Widgets.FileTag(act, "pdf");
+            ph = new Widgets.FileTag(act, "pdf");
             tf.addView(ph, new FrameLayout.LayoutParams(Ui.dp(act, 26), Ui.dp(act, 32), Gravity.CENTER));
             thumb = new ImageView(act);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -471,20 +483,27 @@ public class PdfListPage extends FrameLayout {
 
         void bind(History.Entry e) {
             entry = e;
-            name.setText(e.name.replaceAll("(?i)\\.pdf$", ""));
+            name.setText(e.name.replaceAll("(?i)\\.(pdf|docx|xlsx|pptx|odt|ods|odp|rtf|epub|csv|txt|md|html?)$", ""));
+            String ext = br.pdfleitor.core.Util.extension(e.name);
+            ph.set(ext.isEmpty() ? "pdf" : ext);
+            boolean isPdf = ext.isEmpty() || ext.equals("pdf");
+            boolean sheet = ext.equals("xlsx") || ext.equals("ods") || ext.equals("csv");
             StringBuilder m = new StringBuilder();
-            if (e.pages > 0) m.append(e.pages).append(e.pages == 1 ? " pág" : " págs");
+            if (e.pages > 0) m.append(e.pages).append(sheet ? (e.pages == 1 ? " aba" : " abas") : e.pages == 1 ? " pág" : " págs");
             if (e.size > 0) m.append(m.length() > 0 ? "  ·  " : "").append(Ui.size(e.size));
             m.append(m.length() > 0 ? "  ·  " : "").append(Ui.ago(e.opened));
             meta.setText(m.toString().toUpperCase());
-            if (e.pages > 1) {
+            if (e.pages > 1 && !sheet) {
                 progRow.setVisibility(VISIBLE);
                 float f = (e.lastPage + 1) / (float) e.pages;
                 progress.set(f);
                 pct.setText(Math.round(f * 100) + "%");
             } else progRow.setVisibility(GONE);
             star.setImageDrawable(Ui.icon(act, e.fav ? R.drawable.ic_star : R.drawable.ic_star_border, e.fav ? Ui.ACCENT : Ui.INK3));
-            Thumbs.load(act, e.uri, thumb, Ui.dp(act, 60), new Thumbs.PagesCallback() {
+            if (!isPdf) {
+                thumb.setImageDrawable(null);
+                thumb.setTag(null);
+            } else Thumbs.load(act, e.uri, thumb, Ui.dp(act, 60), new Thumbs.PagesCallback() {
                 @Override
                 public void onPages(String uri, int pages) {
                     History.Entry he = History.find(act, uri);

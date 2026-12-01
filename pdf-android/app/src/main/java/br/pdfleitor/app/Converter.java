@@ -201,6 +201,35 @@ public class Converter {
     // ------------------------------------------------------------------ documentos
 
     private Result fromDocument(byte[] data, Format src, String name, Format target, String base) throws Exception {
+        if (target == Format.PDF || target.isImage()) {
+            // X → PDF/imagem usa o mesmo motor fiel do leitor: o resultado é igual ao que se vê
+            Result res = new Result();
+            DocRender.Progress pr = new DocRender.Progress() {
+                @Override
+                public void onProgress(String msg) {
+                    if (listener != null) listener.progress(msg);
+                }
+            };
+            if (target == Format.PDF) {
+                File out = Files.uniqueFile(Files.outputDir(ctx), base, "pdf");
+                OutputStream os = new BufferedOutputStream(new FileOutputStream(out));
+                try {
+                    DocRender.write(ctx, data, src, name, os, pr);
+                } catch (Exception e) {
+                    os.close();
+                    out.delete();
+                    throw e;
+                }
+                os.close();
+                res.file = out;
+                return res;
+            }
+            File pdf = DocRender.toPdf(ctx, data, src, name, pr);
+            List<File> imgs = renderPdf(pdf, target, base);
+            res.pages = imgs.size();
+            res.file = imgs.size() == 1 ? moveToOutput(imgs.get(0), base, target.ext) : zip(imgs, base + "_paginas");
+            return res;
+        }
         step("Interpretando o documento…");
         Doc doc = Engine.read(data, src, name);
         if (!doc.hasContent()) throw new IOException("O documento está vazio ou não pôde ser lido.");

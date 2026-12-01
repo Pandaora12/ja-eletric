@@ -23,9 +23,10 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 
+import br.pdfleitor.core.Format;
 import br.pdfleitor.core.PdfText;
 
-/** Tela de leitura de PDF. */
+/** Leitor: porta de entrada de qualquer documento (PDF, Word, PowerPoint, ODT, RTF, EPUB…). */
 public class ViewerActivity extends Activity {
 
     public static final String EXTRA_NAME = "name";
@@ -42,6 +43,10 @@ public class ViewerActivity extends Activity {
     private boolean barsVisible = true;
     private String storedUri, name;
     private Uri openUri;
+    /** Arquivo original (o que é compartilhado/convertido); openUri pode ser a versão paginada. */
+    private Uri srcUri;
+    private Format srcFormat = Format.PDF;
+    private TextView loadingText;
     private History.Entry entry;
     private PdfText textIndex;
     private boolean seeking;
@@ -60,7 +65,12 @@ public class ViewerActivity extends Activity {
         super.onCreate(state);
         buildUi();
         if (Prefs.keepScreenOn(this)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        final Uri uri = getIntent().getData();
+        Uri u = getIntent().getData();
+        if (u == null && Intent.ACTION_SEND.equals(getIntent().getAction())) {
+            android.os.Parcelable p = getIntent().getParcelableExtra(Intent.EXTRA_STREAM);
+            if (p instanceof Uri) u = (Uri) p;
+        }
+        final Uri uri = u;
         if (uri == null) {
             showError("Nenhum arquivo informado.");
             return;
@@ -69,7 +79,7 @@ public class ViewerActivity extends Activity {
         boolean internal = getIntent().getBooleanExtra(EXTRA_INTERNAL, false);
         if (internal) {
             if (name == null) name = Files.displayName(this, uri);
-            start(uri, uri.toString());
+            prepare(uri, uri.toString());
         } else {
             // aberto por outro app: copia para a biblioteca para poder reabrir depois
             new Thread(new Runnable() {
@@ -77,14 +87,13 @@ public class ViewerActivity extends Activity {
                 public void run() {
                     try {
                         final String n = Files.displayName(ViewerActivity.this, uri);
-                        String fname = n.toLowerCase().endsWith(".pdf") ? n : n + ".pdf";
-                        final File f = Files.importToLibrary(ViewerActivity.this, uri, fname);
+                        final File f = Files.importToLibrary(ViewerActivity.this, uri, n);
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
                                 name = f.getName();
                                 Uri fu = Uri.fromFile(f);
-                                start(fu, fu.toString());
+                                prepare(fu, fu.toString());
                             }
                         });
                     } catch (final Exception e) {
@@ -93,12 +102,97 @@ public class ViewerActivity extends Activity {
                             public void run() {
                                 // tenta abrir diretamente
                                 name = Files.displayName(ViewerActivity.this, uri);
-                                start(uri, null);
+                                prepare(uri, null);
                             }
                         });
                     }
                 }
             }).start();
+        }
+    }
+
+    /** Detecta o tipo e abre no leitor certo — nunca converte sozinho. */
+    private void prepare(final Uri uri, final String stored) {
+        srcUri = uri;
+        storedUri = stored;
+        titleView.setText(name);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    byte[] head = readHead(uri);
+                    final Format f = DocRender.detect(ViewerActivity.this, uri, name, head);
+                    if (f == null && Format.isLegacyOffice(head)) {
+                        throw new UnsupportedOperationException("Arquivos do Office 97-2003 (.doc, .xls, .ppt) usam um formato antigo "
+                                + "que não é suportado. Abra no Office/WPS e salve como .docx, .xlsx ou .pptx.");
+                    }
+                    if (f == null) throw new UnsupportedOperationException("Formato de arquivo não reconhecido.");
+                    srcFormat = f;
+                    if (f == Format.PDF) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                start(uri, stored);
+                            }
+                        });
+                        return;
+                    }
+                    if (DocRender.isSheet(f)) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                SheetActivity.open(ViewerActivity.this, uri, name, stored);
+                                finish();
+                                overridePendingTransition(0, 0);
+                            }
+                        });
+                        return;
+                    }
+                    if (!DocRender.isPaged(f)) {
+                        throw new UnsupportedOperationException("Este tipo de arquivo (" + f.label + ") não tem leitor. "
+                                + "Use a aba Converter se quiser transformá-lo.");
+                    }
+                    byte[] data = Files.read(ViewerActivity.this, uri);
+                    final File pdf = DocRender.toPdf(ViewerActivity.this, data, f, name, new DocRender.Progress() {
+                        @Override
+                        public void onProgress(final String msg) {
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (loadingText != null) loadingText.setText(msg);
+                                }
+                            });
+                        }
+                    });
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            start(Uri.fromFile(pdf), stored);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            showError(t instanceof OutOfMemoryError ? "O documento é grande demais para a memória deste aparelho."
+                                    : t.getMessage() != null ? t.getMessage() : "Não foi possível abrir o documento.");
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private byte[] readHead(Uri uri) throws java.io.IOException {
+        java.io.InputStream in = getContentResolver().openInputStream(uri);
+        if (in == null) throw new java.io.FileNotFoundException();
+        try {
+            byte[] b = new byte[4096];
+            int n = 0, r;
+            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+            return java.util.Arrays.copyOf(b, n);
+        } finally {
+            in.close();
         }
     }
 
@@ -117,7 +211,7 @@ public class ViewerActivity extends Activity {
                 loading.setVisibility(View.GONE);
                 int startPage = 0;
                 if (storedUri != null) {
-                    long size = "file".equals(openUri.getScheme()) ? new File(openUri.getPath()).length() : Files.size(ViewerActivity.this, openUri);
+                    long size = "file".equals(srcUri.getScheme()) ? new File(srcUri.getPath()).length() : Files.size(ViewerActivity.this, srcUri);
                     entry = History.touch(ViewerActivity.this, storedUri, name, size);
                     entry.pages = d.count;
                     History.update(ViewerActivity.this, entry);
@@ -255,8 +349,13 @@ public class ViewerActivity extends Activity {
         loadingBox.setOrientation(LinearLayout.VERTICAL);
         loadingBox.setGravity(Gravity.CENTER);
         TextView lt = Ui.display(this, "Abrindo…", 30);
+        lt.setGravity(Gravity.CENTER);
         loadingBox.addView(lt);
+        loadingText = Ui.label(this, "", Ui.INK2);
+        loadingText.setGravity(Gravity.CENTER);
+        loadingText.setPadding(0, Ui.dp(this, 14), 0, 0);
         loadingBox.addView(new Widgets.LineLoader(this), Ui.lpMargins(Ui.dp(this, 140), Ui.dp(this, 3), 0, Ui.dp(this, 18), 0, 0));
+        loadingBox.addView(loadingText);
         root.addView(loadingBox, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         loading = loadingBox;
 
@@ -325,7 +424,7 @@ public class ViewerActivity extends Activity {
     }
 
     private void moreMenu(View anchor) {
-        Ui.menu(this, name, new String[]{"Ir para página…", "Compartilhar", "Converter este PDF", "Abrir em outro app", "Informações"}, new Ui.MenuCallback() {
+        Ui.menu(this, name, new String[]{"Ir para página…", "Compartilhar", "Converter para outro formato", "Abrir em outro app", "Informações"}, new Ui.MenuCallback() {
             @Override
             public void onItem(int id) {
             switch (id) {
@@ -333,20 +432,21 @@ public class ViewerActivity extends Activity {
                     goToDialog();
                     break;
                 case 2:
-                    if (openUri != null) Files.share(ViewerActivity.this, shareableUri(), "application/pdf", name);
+                    if (srcUri != null) Files.share(ViewerActivity.this, shareableUri(), srcFormat.mime, name);
                     break;
                 case 3: {
                     Intent i = new Intent(ViewerActivity.this, MainActivity.class);
                     i.setAction(MainActivity.ACTION_CONVERT);
-                    i.setData(openUri);
+                    i.setData(srcUri);
                     i.putExtra(EXTRA_NAME, name);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     startActivity(i);
                     break;
                 }
                 case 4: {
                     Intent i = new Intent(Intent.ACTION_VIEW);
-                    i.setDataAndType(shareableUri(), "application/pdf");
+                    i.setDataAndType(shareableUri(), srcFormat.mime);
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     try {
                         startActivity(Intent.createChooser(i, "Abrir com"));
@@ -366,15 +466,16 @@ public class ViewerActivity extends Activity {
     }
 
     private Uri shareableUri() {
-        if (openUri != null && "file".equals(openUri.getScheme())) return Files.shareUri(this, new File(openUri.getPath()));
-        return openUri;
+        if (srcUri != null && "file".equals(srcUri.getScheme())) return Files.shareUri(this, new File(srcUri.getPath()));
+        return srcUri;
     }
 
     private void info() {
         if (doc == null) return;
-        long size = "file".equals(openUri.getScheme()) ? new File(openUri.getPath()).length() : Files.size(this, openUri);
+        long size = "file".equals(srcUri.getScheme()) ? new File(srcUri.getPath()).length() : Files.size(this, srcUri);
         Sheet.facts(this, "Sobre este\n*documento*", new String[][]{
                 {"Nome", name},
+                {"Tipo", srcFormat.label},
                 {"Páginas", String.valueOf(doc.count)},
                 {"Tamanho", size > 0 ? Ui.size(size) : "—"},
                 {"Formato", Math.round(doc.w[0] / 72f * 25.4f) + " × " + Math.round(doc.h[0] / 72f * 25.4f) + " mm"},
