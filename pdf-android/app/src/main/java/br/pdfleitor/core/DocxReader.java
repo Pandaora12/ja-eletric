@@ -298,6 +298,25 @@ public class DocxReader {
         }
     }
 
+    /** Como mergeRuns, mas também exige a mesma fonte (slides). */
+    static void mergeRunsKeepFont(Doc.Para p) {
+        List<Doc.Run> merged = new ArrayList<Doc.Run>();
+        for (Doc.Run r : p.runs) {
+            if (!merged.isEmpty()) {
+                Doc.Run last = merged.get(merged.size() - 1);
+                if (last.bold == r.bold && last.italic == r.italic && last.underline == r.underline
+                        && last.size == r.size && last.color == r.color
+                        && (last.font == null ? r.font == null : last.font.equals(r.font))) {
+                    last.text = last.text + r.text;
+                    continue;
+                }
+            }
+            merged.add(r);
+        }
+        p.runs.clear();
+        p.runs.addAll(merged);
+    }
+
     static void mergeRuns(Doc.Para p) {
         List<Doc.Run> merged = new ArrayList<Doc.Run>();
         for (Doc.Run r : p.runs) {

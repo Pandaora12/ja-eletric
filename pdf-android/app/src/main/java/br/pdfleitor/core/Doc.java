@@ -29,6 +29,8 @@ public class Doc {
         public float size;
         /** Cor ARGB; 0 = padrão. */
         public int color;
+        /** Família da fonte (null = padrão). */
+        public String font;
 
         public Run(String text) {
             this.text = text;
@@ -47,6 +49,7 @@ public class Doc {
             r.underline = underline;
             r.size = size;
             r.color = color;
+            r.font = font;
             return r;
         }
     }
@@ -61,6 +64,11 @@ public class Doc {
         public int listLevel;
         /** Número sequencial do item em listas numeradas (1..n). */
         public int listIndex;
+        // propriedades de slide (pt); 0 = padrão
+        public float spaceBefore, spaceAfter, lineSpacing, marL, indent;
+        public String bullet;
+        public int bulletColor;
+        public String bulletFont;
 
         public Para() {
         }
@@ -145,6 +153,7 @@ public class Doc {
         /** Dimensões em EMU (914400 por polegada). */
         public long cx = 12192000L, cy = 6858000L;
         public int background = 0xFFFFFFFF;
+        public Image bgImage;
         public final List<Shape> shapes = new ArrayList<Shape>();
     }
 
@@ -161,6 +170,20 @@ public class Doc {
         public final List<Para> paras = new ArrayList<Para>();
         public Image image;
         public Table table;
+        // fidelidade de slide
+        public String geom = "rect";
+        public float adj = -1f; // ajuste da geometria (ex.: raio do roundRect, 0..0.5)
+        public float rot; // graus
+        public boolean flipH, flipV;
+        public float lineW = 0.75f; // pt
+        public long insL = 91440, insT = 45720, insR = 91440, insB = 45720;
+        public float fontScale = 1f, lnSpcReduction;
+        public boolean wrap = true;
+        public float cropL, cropT, cropR, cropB;
+        public long[] colW, rowH;
+        public int[][] cellFill, cellColor;
+        public boolean[][] cellBold;
+        public float[][] cellSize;
     }
 
     // ------------------------------------------------------------------ util
