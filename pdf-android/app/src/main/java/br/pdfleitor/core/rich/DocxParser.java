@@ -472,13 +472,12 @@ public class DocxParser {
         RP rp = new RP();
         rp.over(docRP);
         String ps = pStyle != null && styles.containsKey(pStyle) ? pStyle : defaultParaStyle;
-        boolean isDefault = ps == null || ps.equals(defaultParaStyle);
-        if (isDefault && ps != null) rp.over(styleChainRP(ps));
+        // ordem da especificação: padrões < estilo de tabela < estilo de parágrafo < texto
         if (t != null) {
             if (t.style != null) for (Style s : chain(t.style.id)) rp.over(s.rp);
             for (Cond c : t.conds) rp.over(c.rp);
         }
-        if (!isDefault) rp.over(styleChainRP(ps));
+        if (ps != null) rp.over(styleChainRP(ps));
         return rp;
     }
 
@@ -754,13 +753,11 @@ public class DocxParser {
         pp.over(docPP);
         String pStyle = direct != null ? direct.styleId : null;
         String ps = pStyle != null && styles.containsKey(pStyle) ? pStyle : defaultParaStyle;
-        boolean isDefault = ps == null || ps.equals(defaultParaStyle);
-        if (isDefault && ps != null) pp.over(styleChainPP(ps));
         if (t != null) {
             if (t.style != null) for (Style s : chain(t.style.id)) pp.over(s.pp);
             for (Cond c : t.conds) pp.over(c.pp);
         }
-        if (!isDefault) pp.over(styleChainPP(ps));
+        if (ps != null) pp.over(styleChainPP(ps));
         // numeração (do estilo ou direta)
         String numId = direct != null && direct.numId != null ? direct.numId : pp.numId;
         Integer ilvlI = direct != null && direct.ilvl != null ? direct.ilvl : pp.ilvl;
