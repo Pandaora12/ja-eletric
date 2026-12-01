@@ -15,7 +15,7 @@ import java.io.IOException;
 
 /**
  * Provedor de arquivos mínimo (equivalente ao FileProvider) para compartilhar
- * arquivos internos com outros apps, somente leitura.
+ * arquivos internos com outros apps (somente leitura, exceto a foto do scanner).
  */
 public class FilesProvider extends ContentProvider {
 
@@ -74,8 +74,21 @@ public class FilesProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (mode != null && mode.contains("w")) throw new SecurityException("Somente leitura");
-        return ParcelFileDescriptor.open(fileFor(uri), ParcelFileDescriptor.MODE_READ_ONLY);
+        File f = fileFor(uri);
+        if (mode != null && mode.contains("w")) {
+            // escrita só para a foto que a câmera grava numa sessão do scanner
+            try {
+                String scan = Files.tempDir(getContext()).getCanonicalPath() + File.separator + "scan_";
+                if (!f.getCanonicalPath().startsWith(scan)) throw new SecurityException("Somente leitura");
+                File dir = f.getParentFile();
+                if (dir != null) dir.mkdirs();
+            } catch (IOException e) {
+                throw new SecurityException("Somente leitura");
+            }
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE | ParcelFileDescriptor.MODE_CREATE
+                    | ParcelFileDescriptor.MODE_TRUNCATE);
+        }
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override

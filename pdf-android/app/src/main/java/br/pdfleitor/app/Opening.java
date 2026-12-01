@@ -31,6 +31,9 @@ final class Opening extends FrameLayout {
     private float shown, target;
     private ValueAnimator anim;
     private boolean finished;
+    private long shownAt;
+    /** Tempo mínimo na tela para o nome, o tipo e a barra serem percebidos (ms). */
+    private static final long MIN_SHOWN = 750;
 
     Opening(Context c, String name, long size) {
         super(c);
@@ -70,7 +73,14 @@ final class Opening extends FrameLayout {
         col.addView(row, Ui.lpMargins(-1, -2, 0, Ui.dp(c, 12), 0, 0));
 
         addView(col, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
-        Ui.stagger(col, 60);
+        // visível já no primeiro quadro (só um leve movimento de entrada, sem atraso)
+        float dy = Ui.dp(c, 10);
+        for (int i = 0; i < col.getChildCount(); i++) {
+            View v = col.getChildAt(i);
+            v.setTranslationY(dy);
+            v.animate().translationY(0).setDuration(320).setInterpolator(Ui.EASE).start();
+        }
+        shownAt = android.os.SystemClock.uptimeMillis();
         set(0.06f);
     }
 
@@ -141,16 +151,32 @@ final class Opening extends FrameLayout {
         anim.start();
     }
 
-    /** Completa a barra e some, chamando done em seguida. */
+    /** Completa a barra e some, chamando done em seguida (respeitando o tempo mínimo de exibição). */
     void finish(final Runnable done) {
         if (finished) return;
         finished = true;
+        long elapsed = android.os.SystemClock.uptimeMillis() - shownAt;
+        long fill = Math.max(220, MIN_SHOWN - elapsed - 120);
         stepView.setText("PRONTO");
-        set(1f);
+        // a barra corre até 100% no tempo que falta
+        target = 1f;
+        if (anim != null) anim.cancel();
+        anim = ValueAnimator.ofFloat(shown, 1f);
+        anim.setDuration(fill);
+        anim.setInterpolator(Ui.EASE_IN_OUT);
+        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator a) {
+                shown = (Float) a.getAnimatedValue();
+                bar.invalidate();
+                pctView.setText(Math.round(shown * 100) + "%");
+            }
+        });
+        anim.start();
         postDelayed(new Runnable() {
             @Override
             public void run() {
-                animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
+                animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
                     @Override
                     public void run() {
                         setVisibility(View.GONE);
@@ -158,7 +184,7 @@ final class Opening extends FrameLayout {
                     }
                 }).start();
             }
-        }, 140);
+        }, fill + 100);
     }
 
     private final class Bar extends View {

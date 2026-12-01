@@ -63,6 +63,17 @@ public class PdfListPage extends FrameLayout {
         FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(Ui.dp(a, 52), Ui.dp(a, 52), Gravity.END | Gravity.BOTTOM);
         alp.bottomMargin = Ui.dp(a, 6);
         top.addView(add, alp);
+        ImageView scan = Ui.circleButton(a, R.drawable.ic_scan, Ui.CARD2, Ui.INK, 52, "Digitalizar documento");
+        scan.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ScanActivity.open(act);
+            }
+        });
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(Ui.dp(a, 52), Ui.dp(a, 52), Gravity.END | Gravity.BOTTOM);
+        slp.bottomMargin = Ui.dp(a, 6);
+        slp.rightMargin = Ui.dp(a, 62);
+        top.addView(scan, slp);
         header.addView(top);
 
         // estatísticas
@@ -153,6 +164,14 @@ public class PdfListPage extends FrameLayout {
             }
         });
         empty.addView(emptyBtn, Ui.lpMargins(-2, -2, 0, Ui.dp(a, 24), 0, 0));
+        TextView emptyScan = Ui.button(a, "Digitalizar um papel", false);
+        emptyScan.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ScanActivity.open(act);
+            }
+        });
+        empty.addView(emptyScan, Ui.lpMargins(-2, -2, 0, Ui.dp(a, 10), 0, 0));
 
         // ---------------------------------------------------------- lista
         list = new ListView(a);

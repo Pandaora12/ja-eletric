@@ -325,8 +325,15 @@ public class ViewerActivity extends Activity {
                         pdfView.sizesChanged();
                     }
                 };
-                if (opening != null) opening.finish(null);
-                showBars();
+                // as barras entram quando a tela de abertura termina
+                if (opening != null && opening.getVisibility() == View.VISIBLE) {
+                    opening.finish(new Runnable() {
+                        @Override
+                        public void run() {
+                            showBars();
+                        }
+                    });
+                } else showBars();
                 int startPage = 0;
                 if (storedUri != null) {
                     long size = "file".equals(srcUri.getScheme()) ? new File(srcUri.getPath()).length() : Files.size(ViewerActivity.this, srcUri);
