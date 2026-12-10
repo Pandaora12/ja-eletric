@@ -110,6 +110,33 @@ public enum Format {
                 && (d[2] & 0xFF) == 0x11 && (d[3] & 0xFF) == 0xE0;
     }
 
+    /** O começo do arquivo tem a assinatura esperada para o formato? (formatos de texto sempre passam) */
+    public static boolean matches(Format f, byte[] d) {
+        if (f == null || d == null || d.length < 8) return true;
+        boolean zip = d[0] == 'P' && d[1] == 'K';
+        switch (f) {
+            case PDF:
+                for (int i = 0; i + 4 <= Math.min(d.length, 1024); i++) {
+                    if (d[i] == '%' && d[i + 1] == 'P' && d[i + 2] == 'D' && d[i + 3] == 'F') return true;
+                }
+                return false;
+            case DOCX:
+            case PPTX:
+            case XLSX:
+            case ODT:
+            case ODS:
+            case ODP:
+            case EPUB:
+                return zip;
+            case DWG:
+                return d[0] == 'A' && d[1] == 'C' && d[2] == '1';
+            case RTF:
+                return d[0] == '{' && d[1] == '\\';
+            default:
+                return true;
+        }
+    }
+
     /** Destinos possíveis para um formato de origem. */
     public static List<Format> targetsFor(Format src) {
         List<Format> out = new ArrayList<Format>();

@@ -27,6 +27,9 @@ public class PdfDoc {
         void onOpened(PdfDoc doc);
 
         void onError(String message);
+
+        /** O PDF é protegido: é preciso informar a senha. */
+        void onLocked();
     }
 
     public interface BitmapCallback {
@@ -129,6 +132,15 @@ public class PdfDoc {
                     if (first < d.count) d.sizesFrom(first);
                 } catch (final Exception e) {
                     d.closeNow();
+                    if (e instanceof Converter.Locked) {
+                        d.main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                cb.onLocked();
+                            }
+                        });
+                        return;
+                    }
                     final String msg = e instanceof java.io.FileNotFoundException
                             ? "Arquivo não encontrado. Ele pode ter sido movido, renomeado ou apagado."
                             : e instanceof SecurityException

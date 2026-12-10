@@ -48,7 +48,16 @@ public class Converter {
         void progress(String msg);
     }
 
+    /** O PDF pede senha para abrir. */
+    static final class Locked extends IOException {
+        Locked() {
+            super("Este PDF é protegido por senha.");
+        }
+    }
+
     private final Context ctx;
+    /** Tela que mostra o painel de senha quando o arquivo é protegido. */
+    private android.app.Activity prompt;
     private Listener listener;
     private volatile boolean cancelled;
 
@@ -58,6 +67,10 @@ public class Converter {
 
     public void cancel() {
         cancelled = true;
+    }
+
+    public void setPrompt(android.app.Activity a) {
+        prompt = a;
     }
 
     private void step(String msg) throws InterruptedException {
@@ -92,12 +105,17 @@ public class Converter {
         } else {
             step("Lendo " + first.name + "…");
             byte[] data = Files.read(ctx, first.uri);
+            if (Unlock.isLocked(data)) {
+                step("Documento protegido por senha…");
+                data = Unlock.open(prompt, data, first.name, null, true).data;
+                step("Lendo " + first.name + "…");
+            }
             Format src = Format.sniff(data, first.format);
             if (Format.isLegacyOffice(data)) {
-                throw new UnsupportedOperationException("Arquivos do Office 97-2003 (.doc, .xls, .ppt) usam um formato binário antigo "
-                        + "que não é suportado. Abra no Office/WPS e salve como .docx, .xlsx ou .pptx.");
+                throw br.pdfleitor.core.InvalidFormat.legacy();
             }
-            if (src == null) throw new UnsupportedOperationException("Não foi possível reconhecer o formato de \"" + first.name + "\".");
+            if (src == null) throw br.pdfleitor.core.InvalidFormat.unknown();
+            if (!Format.matches(src, data)) throw br.pdfleitor.core.InvalidFormat.mismatch(src);
             if (src == Format.PDF) res = fromPdf(data, target, base);
             else if (src.isCad()) res = fromCad(data, src, target, base);
             else res = fromDocument(data, src, first.name, target, base);
@@ -566,7 +584,7 @@ public class Converter {
         try {
             return new PdfRenderer(pfd);
         } catch (SecurityException e) {
-            throw new IOException("Este PDF é protegido por senha.");
+            throw new Locked();
         } catch (IOException e) {
             throw new IOException("Arquivo PDF inválido ou corrompido.");
         }

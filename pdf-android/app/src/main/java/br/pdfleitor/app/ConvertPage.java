@@ -517,7 +517,9 @@ public class ConvertPage extends ScrollView {
         } else sources.addAll(list);
         Converter.Source first = sources.get(0);
         if (first.format == null || !first.format.canRead) {
-            Ui.toast(act, "Formato não suportado: " + first.name);
+            Sheet.info(act, br.pdfleitor.core.InvalidFormat.HEADLINE,
+                    "\u201c" + first.name + "\u201d não pode ser convertido. " + br.pdfleitor.core.InvalidFormat.ACCEPTED
+                            + " Imagens JPG, PNG e WEBP também são aceitas aqui.");
             sources.clear();
             showIdle();
             return;
@@ -533,6 +535,7 @@ public class ConvertPage extends ScrollView {
         final List<Converter.Source> src = new ArrayList<Converter.Source>(sources);
         final Format tgt = target;
         final Converter conv = new Converter(act);
+        conv.setPrompt(act);
         running = conv;
         if (convertBtn != null) convertBtn.setVisibility(GONE);
         if (progressBox != null) {
@@ -544,6 +547,7 @@ public class ConvertPage extends ScrollView {
             public void run() {
                 Converter.Result res = null;
                 String error = null;
+                boolean invalid = false;
                 try {
                     res = conv.convert(src, tgt, new Converter.Listener() {
                         @Override
@@ -558,20 +562,24 @@ public class ConvertPage extends ScrollView {
                     });
                 } catch (InterruptedException e) {
                     error = "Conversão cancelada.";
+                } catch (Unlock.Cancelled e) {
+                    error = "Conversão cancelada: o documento é protegido e a senha não foi informada.";
                 } catch (OutOfMemoryError e) {
                     error = "O arquivo é grande demais para a memória deste aparelho.";
                 } catch (Throwable t) {
+                    invalid = t instanceof br.pdfleitor.core.InvalidFormat;
                     error = t.getMessage() != null ? t.getMessage() : "Falha na conversão (" + t.getClass().getSimpleName() + ").";
                 }
                 final Converter.Result r = res;
                 final String err = error;
+                final boolean invalidFormat = invalid;
                 act.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         running = null;
                         if (err != null) {
                             showSelected();
-                            Sheet.info(act, "Não deu\n*certo.*", err);
+                            Sheet.info(act, invalidFormat ? br.pdfleitor.core.InvalidFormat.HEADLINE : "Não deu\n*certo.*", err);
                             return;
                         }
                         if (r.file.getName().toLowerCase().endsWith(".pdf")) {

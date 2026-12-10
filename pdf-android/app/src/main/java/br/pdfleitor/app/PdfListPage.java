@@ -314,13 +314,58 @@ public class PdfListPage extends FrameLayout {
             } catch (Exception ignored) {
             }
         }
-        if (uris.size() == 1) {
-            ViewerActivity.open(act, uris.get(0), Files.displayName(act, uris.get(0)));
-        } else if (uris.size() > 1) {
-            for (Uri u : uris) History.touch(act, u.toString(), Files.displayName(act, u), Files.size(act, u));
-            Ui.toast(act, uris.size() + " PDFs adicionados à biblioteca");
-            refresh(true);
+        if (uris.isEmpty()) return;
+        final List<Uri> picked = uris;
+        // confere o tipo de cada arquivo antes de adicionar
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Uri> good = new ArrayList<Uri>();
+                final List<String> goodNames = new ArrayList<String>(), badNames = new ArrayList<String>();
+                String why = null;
+                for (Uri u : picked) {
+                    String n = Files.displayName(act, u);
+                    br.pdfleitor.core.InvalidFormat bad = DocRender.incompatible(act, u, n);
+                    if (bad == null) {
+                        good.add(u);
+                        goodNames.add(n);
+                    } else {
+                        badNames.add(n);
+                        if (why == null) why = bad.getMessage();
+                    }
+                }
+                final String reason = why;
+                act.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (act.isFinishing()) return;
+                        added(good, goodNames, badNames, reason);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void added(List<Uri> good, List<String> names, List<String> badNames, String reason) {
+        if (!badNames.isEmpty()) {
+            String msg;
+            if (badNames.size() == 1) msg = "\u201c" + badNames.get(0) + "\u201d não foi adicionado. " + reason;
+            else {
+                StringBuilder sb = new StringBuilder(badNames.size() + " arquivos não foram adicionados: ");
+                for (int k = 0; k < badNames.size() && k < 4; k++) sb.append(k > 0 ? ", " : "").append(badNames.get(k));
+                if (badNames.size() > 4) sb.append(" e mais ").append(badNames.size() - 4);
+                msg = sb.append(". ").append(br.pdfleitor.core.InvalidFormat.ACCEPTED).toString();
+            }
+            Sheet.info(act, br.pdfleitor.core.InvalidFormat.HEADLINE, msg);
         }
+        if (good.isEmpty()) return;
+        if (good.size() == 1 && badNames.isEmpty()) {
+            ViewerActivity.open(act, good.get(0), names.get(0));
+            return;
+        }
+        for (int k = 0; k < good.size(); k++) History.touch(act, good.get(k).toString(), names.get(k), Files.size(act, good.get(k)));
+        Ui.toast(act, good.size() == 1 ? "1 documento adicionado à biblioteca" : good.size() + " documentos adicionados à biblioteca");
+        refresh(true);
     }
 
     private void openEntry(History.Entry e) {

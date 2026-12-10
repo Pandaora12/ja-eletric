@@ -30,6 +30,7 @@ public class SheetActivity extends Activity {
     private Opening opening;
     private FrameLayout root;
     private Sheets.Book book;
+    private boolean invalidFormat;
     private Uri srcUri;
     private String name;
     private int current;
@@ -65,11 +66,17 @@ public class SheetActivity extends Activity {
                 try {
                     step("Lendo o arquivo…");
                     byte[] data = Files.read(SheetActivity.this, srcUri);
+                    if (Unlock.isLocked(data)) {
+                        step("Documento protegido por senha");
+                        data = Unlock.open(SheetActivity.this, data, name, null, false).data;
+                        step("Senha aceita. Abrindo…");
+                    }
                     if (Format.isLegacyOffice(data)) {
-                        throw new UnsupportedOperationException("Planilhas .xls do Excel 97-2003 usam um formato antigo que não é suportado. "
-                                + "Salve como .xlsx e abra novamente.");
+                        throw br.pdfleitor.core.InvalidFormat.legacy();
                     }
                     Format f = DocRender.detect(SheetActivity.this, srcUri, name, data);
+                    if (f == null) throw br.pdfleitor.core.InvalidFormat.unknown();
+                    if (!Format.matches(f, data)) throw br.pdfleitor.core.InvalidFormat.mismatch(f);
                     step("Montando as abas e células…");
                     final Sheets.Book b = SheetRender.read(data, f, name);
                     step("Calculando o layout…");
@@ -98,6 +105,11 @@ public class SheetActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            if (t instanceof Unlock.Cancelled) {
+                                finish();
+                                return;
+                            }
+                            invalidFormat = t instanceof br.pdfleitor.core.InvalidFormat;
                             error(t.getMessage() != null ? t.getMessage() : "Não foi possível abrir a planilha.");
                         }
                     });
@@ -291,7 +303,8 @@ public class SheetActivity extends Activity {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0);
         box.addView(Ui.label(this, "Não foi possível abrir", Ui.ACCENT));
-        TextView h = Ui.display(this, "Algo deu\n*errado.*", 48);
+        TextView h = invalidFormat ? Ui.display(this, br.pdfleitor.core.InvalidFormat.HEADLINE + ".", 36)
+                : Ui.display(this, "Algo deu\n*errado.*", 48);
         h.setPadding(0, Ui.dp(this, 14), 0, 0);
         box.addView(h);
         TextView t = Ui.text(this, msg, 16, Ui.INK2, false);

@@ -26,6 +26,7 @@ import br.pdfleitor.core.cad.CadScene;
 public class CadActivity extends Activity {
 
     private CadView cadView;
+    private boolean invalidFormat;
     private TextView titleView, subtitleView;
     private LinearLayout topBar, bottomBar;
     private FrameLayout root;
@@ -107,6 +108,7 @@ public class CadActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            invalidFormat = t instanceof br.pdfleitor.core.InvalidFormat;
                             error(t instanceof OutOfMemoryError ? "A planta é grande demais para a memória deste aparelho."
                                     : t.getMessage() != null ? t.getMessage() : "Não foi possível abrir a planta.");
                         }
@@ -358,7 +360,8 @@ public class CadActivity extends Activity {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0);
         box.addView(Ui.label(this, "Não foi possível abrir", Ui.ACCENT));
-        TextView h = Ui.display(this, "Algo deu\n*errado.*", 48);
+        TextView h = invalidFormat ? Ui.display(this, br.pdfleitor.core.InvalidFormat.HEADLINE + ".", 36)
+                : Ui.display(this, "Algo deu\n*errado.*", 48);
         h.setPadding(0, Ui.dp(this, 14), 0, 0);
         box.addView(h);
         TextView t = Ui.text(this, msg, 16, Ui.INK2, false);

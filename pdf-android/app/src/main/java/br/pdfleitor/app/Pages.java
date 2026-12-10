@@ -55,8 +55,7 @@ final class Pages {
     static Pages build(Context c, byte[] data, Format f, String name, final DocRender.Progress p) throws Exception {
         FontBook.init(c);
         if (Format.isLegacyOffice(data)) {
-            throw new UnsupportedOperationException("Arquivos do Office 97-2003 (.doc, .xls, .ppt) usam um formato antigo que "
-                    + "não é suportado. Abra no Office/WPS e salve como .docx, .xlsx ou .pptx.");
+            throw br.pdfleitor.core.InvalidFormat.legacy();
         }
         f = Format.sniff(data, f);
         Pages pages = new Pages();

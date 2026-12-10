@@ -84,8 +84,7 @@ public final class DocRender {
     public static void write(Context c, byte[] data, Format f, String name, OutputStream os, final Progress p) throws Exception {
         FontBook.init(c);
         if (Format.isLegacyOffice(data)) {
-            throw new UnsupportedOperationException("Arquivos do Office 97-2003 (.doc, .xls, .ppt) usam um formato antigo que "
-                    + "não é suportado. Abra no Office/WPS e salve como .docx, .xlsx ou .pptx.");
+            throw br.pdfleitor.core.InvalidFormat.legacy();
         }
         f = Format.sniff(data, f);
         if (f == Format.DOCX) {
@@ -149,6 +148,41 @@ public final class DocRender {
         } catch (Exception e) {
             return Integer.toHexString(java.util.Arrays.hashCode(d));
         }
+    }
+
+    /**
+     * Confere se o arquivo é de um tipo que o leitor abre. Devolve null quando
+     * é compatível, ou o motivo. Lê só o começo do arquivo.
+     */
+    public static br.pdfleitor.core.InvalidFormat incompatible(Context c, Uri uri, String name) {
+        byte[] head;
+        try {
+            java.io.InputStream in = c.getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            try {
+                byte[] b = new byte[4096];
+                int n = 0, r;
+                while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+                head = java.util.Arrays.copyOf(b, n);
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return null; // não deu para ler agora: o leitor explica o motivo ao abrir
+        }
+        Format f = detect(c, uri, name, head);
+        if (f == null && Format.isLegacyOffice(head)) {
+            // Word/Excel/PowerPoint atuais protegidos por senha usam o mesmo envelope dos antigos
+            try {
+                if (Unlock.isLocked(Files.read(c, uri))) return null;
+            } catch (Throwable ignored) {
+            }
+            return br.pdfleitor.core.InvalidFormat.legacy();
+        }
+        if (f == null) return br.pdfleitor.core.InvalidFormat.unknown();
+        if (f != Format.PDF && !isPaged(f) && !isSheet(f) && !f.isCad()) return br.pdfleitor.core.InvalidFormat.noReader(f);
+        if (!Format.matches(f, head)) return br.pdfleitor.core.InvalidFormat.mismatch(f);
+        return null;
     }
 
     /** Formato do arquivo a partir do nome, tipo MIME e conteúdo. */

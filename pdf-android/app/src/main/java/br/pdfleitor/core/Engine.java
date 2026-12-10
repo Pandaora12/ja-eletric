@@ -17,11 +17,10 @@ public final class Engine {
 
     public static Doc read(byte[] data, Format f, String name) throws Exception {
         if (Format.isLegacyOffice(data)) {
-            throw new UnsupportedOperationException("Arquivos .doc/.xls/.ppt antigos (Office 97-2003) não são suportados. "
-                    + "Salve como .docx/.xlsx/.pptx e tente novamente.");
+            throw InvalidFormat.legacy();
         }
         f = Format.sniff(data, f);
-        if (f == null) throw new UnsupportedOperationException("Formato de arquivo não reconhecido.");
+        if (f == null) throw InvalidFormat.unknown();
         Doc doc;
         switch (f) {
             case DOCX: doc = new DocxReader().read(data); break;
@@ -45,7 +44,7 @@ public final class Engine {
                     doc.add(img);
                     break;
                 }
-                throw new UnsupportedOperationException("Formato não suportado");
+                throw InvalidFormat.unknown();
         }
         if (name != null && (doc.title == null || doc.title.equals("Documento") || doc.title.trim().isEmpty()))
             doc.title = Util.baseName(name);

@@ -48,6 +48,11 @@ public class ViewerActivity extends Activity {
     private History.Entry entry;
     private PdfText textIndex;
     private boolean seeking;
+    /** Documento protegido aberto com senha: nada dele fica guardado depois de fechar. */
+    private volatile boolean unlocked;
+    /** O erro mostrado é de arquivo não compatível. */
+    private boolean invalidFormat;
+    private final List<File> privateFiles = new ArrayList<File>();
 
     public static void open(Activity a, Uri uri, String name) {
         // planilhas e plantas vão direto ao leitor delas
@@ -173,7 +178,20 @@ public class ViewerActivity extends Activity {
                 try {
                     step("Identificando o formato…");
                     byte[] head = readHead(uri);
-                    final Format f = DocRender.detect(ViewerActivity.this, uri, name, head);
+                    Format detected = DocRender.detect(ViewerActivity.this, uri, name, head);
+                    byte[] opened = null;
+                    if (detected == null && Format.isLegacyOffice(head)) {
+                        // pode ser um Word/Excel/PowerPoint atual protegido por senha
+                        byte[] all = Files.read(ViewerActivity.this, uri);
+                        if (Unlock.isLocked(all)) {
+                            step("Documento protegido por senha");
+                            opened = Unlock.open(ViewerActivity.this, all, name, null, false).data;
+                            unlocked = true;
+                            detected = Format.sniff(opened, Format.fromName(name == null ? "" : name, null));
+                            step("Senha aceita. Abrindo…");
+                        }
+                    }
+                    final Format f = detected;
                     final long size = "file".equals(uri.getScheme()) ? new File(uri.getPath()).length() : Files.size(ViewerActivity.this, uri);
                     runOnUiThread(new Runnable() {
                         @Override
@@ -182,10 +200,10 @@ public class ViewerActivity extends Activity {
                         }
                     });
                     if (f == null && Format.isLegacyOffice(head)) {
-                        throw new UnsupportedOperationException("Arquivos do Office 97-2003 (.doc, .xls, .ppt) usam um formato antigo "
-                                + "que não é suportado. Abra no Office/WPS e salve como .docx, .xlsx ou .pptx.");
+                        throw br.pdfleitor.core.InvalidFormat.legacy();
                     }
-                    if (f == null) throw new UnsupportedOperationException("Formato de arquivo não reconhecido.");
+                    if (f == null) throw br.pdfleitor.core.InvalidFormat.unknown();
+                    if (opened == null && !Format.matches(f, head)) throw br.pdfleitor.core.InvalidFormat.mismatch(f);
                     srcFormat = f;
                     if (f == Format.PDF) {
                         step("Abrindo o PDF…");
@@ -220,12 +238,12 @@ public class ViewerActivity extends Activity {
                         return;
                     }
                     if (!DocRender.isPaged(f)) {
-                        throw new UnsupportedOperationException("Este tipo de arquivo (" + f.label + ") não tem leitor. "
-                                + "Use a aba Converter se quiser transformá-lo.");
+                        throw br.pdfleitor.core.InvalidFormat.noReader(f);
                     }
                     step("Lendo o arquivo…");
-                    final byte[] data = Files.read(ViewerActivity.this, uri);
-                    final File cached = DocRender.cached(ViewerActivity.this, data, f);
+                    final byte[] data = opened != null ? opened : Files.read(ViewerActivity.this, uri);
+                    // protegido: não reaproveita nem deixa cópia aberta no aparelho
+                    final File cached = unlocked ? null : DocRender.cached(ViewerActivity.this, data, f);
                     if (cached != null) {
                         // já aberto antes: o PDF pronto abre na hora
                         runOnUiThread(new Runnable() {
@@ -256,7 +274,20 @@ public class ViewerActivity extends Activity {
                         @Override
                         public void run() {
                             try {
-                                final File pdf = DocRender.toPdf(ViewerActivity.this, data, f, name, null);
+                                final File pdf;
+                                if (unlocked) {
+                                    pdf = Unlock.tempFile(ViewerActivity.this);
+                                    synchronized (privateFiles) {
+                                        privateFiles.add(pdf);
+                                    }
+                                    java.io.OutputStream os = new java.io.BufferedOutputStream(new java.io.FileOutputStream(pdf));
+                                    try {
+                                        DocRender.write(ViewerActivity.this, data, f, name, os, null);
+                                    } finally {
+                                        os.close();
+                                    }
+                                    if (isFinishing()) pdf.delete();
+                                } else pdf = DocRender.toPdf(ViewerActivity.this, data, f, name, null);
                                 runOnUiThread(new Runnable() {
                                     @Override
                                     public void run() {
@@ -273,6 +304,14 @@ public class ViewerActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            if (t instanceof Unlock.Cancelled) {
+                                finish();
+                                return;
+                            }
+                            if (t instanceof br.pdfleitor.core.InvalidFormat) {
+                                invalidFormat = true;
+                                discardImport(uri);
+                            }
                             showError(t instanceof OutOfMemoryError ? "O documento é grande demais para a memória deste aparelho."
                                     : t.getMessage() != null ? t.getMessage() : "Não foi possível abrir o documento.");
                         }
@@ -280,6 +319,20 @@ public class ViewerActivity extends Activity {
                 }
             }
         }).start();
+    }
+
+    /** Arquivo não compatível recebido de outro app: não fica guardado na biblioteca. */
+    private void discardImport(Uri uri) {
+        try {
+            if (entry != null || !"file".equals(uri.getScheme())) return;
+            File f = new File(uri.getPath());
+            String lib = Files.libraryDir(this).getCanonicalPath() + File.separator;
+            if (!f.getCanonicalPath().startsWith(lib) || History.find(this, uri.toString()) != null) return;
+            f.delete();
+            File dir = f.getParentFile();
+            if (dir != null) dir.delete(); // só apaga se ficou vazia
+        } catch (Exception ignored) {
+        }
     }
 
     private byte[] readHead(Uri uri) throws java.io.IOException {
@@ -295,7 +348,7 @@ public class ViewerActivity extends Activity {
         }
     }
 
-    private void start(Uri uri, String stored) {
+    private void start(final Uri uri, String stored) {
         openUri = uri;
         storedUri = stored;
         titleView.setText(name);
@@ -306,10 +359,85 @@ public class ViewerActivity extends Activity {
             }
 
             @Override
-            public void onError(String message) {
-                showError(message);
+            public void onError(final String message) {
+                if (unlocked) {
+                    showError(message);
+                    return;
+                }
+                // alguns aparelhos não avisam que o PDF pede senha: confere antes de desistir
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean locked = false;
+                        try {
+                            locked = Unlock.isLocked(Files.read(ViewerActivity.this, uri));
+                        } catch (Throwable ignored) {
+                        }
+                        final boolean l = locked;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isFinishing()) return;
+                                if (l) unlockPdf(uri);
+                                else showError(message);
+                            }
+                        });
+                    }
+                }).start();
+            }
+
+            @Override
+            public void onLocked() {
+                unlockPdf(uri);
             }
         });
+    }
+
+    /** PDF protegido: pede a senha e abre uma cópia temporária, apagada ao fechar. */
+    private void unlockPdf(final Uri uri) {
+        if (unlocked) {
+            showError("Não foi possível abrir este PDF protegido.");
+            return;
+        }
+        if (opening != null) opening.step("Documento protegido por senha");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    byte[] data = Files.read(ViewerActivity.this, uri);
+                    final File plain = Unlock.tempFile(ViewerActivity.this);
+                    synchronized (privateFiles) {
+                        privateFiles.add(plain);
+                    }
+                    Unlock.open(ViewerActivity.this, data, name, plain, false);
+                    data = null;
+                    step("Senha aceita. Abrindo…");
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing()) {
+                                plain.delete();
+                                return;
+                            }
+                            unlocked = true;
+                            start(Uri.fromFile(plain), storedUri);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (t instanceof Unlock.Cancelled) {
+                                finish();
+                                return;
+                            }
+                            showError(t instanceof OutOfMemoryError ? "O documento é grande demais para a memória deste aparelho."
+                                    : t.getMessage() != null ? t.getMessage() : "Não foi possível abrir o documento protegido.");
+                        }
+                    });
+                }
+            }
+        }).start();
     }
 
     /** Exibe o documento aberto (PDF ou páginas desenhadas). */
@@ -530,7 +658,8 @@ public class ViewerActivity extends Activity {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 28), 0);
         box.addView(Ui.label(this, "Não foi possível abrir", Ui.ACCENT));
-        TextView h = Ui.display(this, "Algo deu\n*errado.*", 48);
+        TextView h = invalidFormat ? Ui.display(this, br.pdfleitor.core.InvalidFormat.HEADLINE + ".", 36)
+                : Ui.display(this, "Algo deu\n*errado.*", 48);
         h.setPadding(0, Ui.dp(this, 14), 0, 0);
         box.addView(h);
         TextView t = Ui.text(this, msg, 16, Ui.INK2, false);
@@ -655,7 +784,12 @@ public class ViewerActivity extends Activity {
                 final List<String> snippets = new ArrayList<String>();
                 String error = null;
                 try {
-                    if (textIndex == null) textIndex = new PdfText(Files.read(ViewerActivity.this, openUri));
+                    if (textIndex == null) {
+                        byte[] bytes = Files.read(ViewerActivity.this, openUri);
+                        // PDF só com restrições (abre sem senha): a busca usa o conteúdo aberto
+                        if (Unlock.isLocked(bytes)) bytes = Unlock.open(ViewerActivity.this, bytes, name, null, false).data;
+                        textIndex = new PdfText(bytes);
+                    }
                     if (textIndex.encrypted) error = "Este PDF é protegido e não permite busca de texto.";
                     String q = fold(query);
                     int total = 0;
@@ -672,6 +806,8 @@ public class ViewerActivity extends Activity {
                             idx = f.indexOf(q, idx + q.length());
                         }
                     }
+                } catch (Unlock.Cancelled c) {
+                    error = "Busca cancelada.";
                 } catch (Throwable t) {
                     error = "Não foi possível buscar: " + t.getMessage();
                 }
@@ -731,5 +867,11 @@ public class ViewerActivity extends Activity {
         super.onDestroy();
         pdfView.release();
         if (doc != null) doc.close();
+        synchronized (privateFiles) {
+            for (File f : privateFiles) {
+                f.delete();
+                new File(f.getPath() + ".part").delete();
+            }
+        }
     }
 }

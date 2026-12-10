@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         Ui.applyTheme(this);
         super.onCreate(state);
+        Unlock.purgeOld(this);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
         content = new FrameLayout(this);

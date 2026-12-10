@@ -284,6 +284,105 @@ public class Sheet {
         et.requestFocus();
     }
 
+    /**
+     * Painel de senha para documentos protegidos. Devolve a senha digitada ou
+     * null se o painel for fechado sem resposta.
+     */
+    public static void password(final Context c, String name, boolean restricted, String error, final TextCallback cb) {
+        final Sheet s = new Sheet(c, restricted ? "Cópia bloqueada\n*pelo autor*" : "Documento\n*protegido por senha*", name);
+        final boolean[] answered = {false};
+        if (restricted && error == null) {
+            TextView why = Ui.text(c, "Para converter este PDF, digite a senha de permissões (a de quem criou o arquivo).", 14.5f, Ui.INK2, false);
+            s.body.addView(why, Ui.lpMargins(-1, -2, 0, 0, 0, Ui.dp(c, 14)));
+        }
+        if (error != null) {
+            TextView err = Ui.text(c, error, 14.5f, Ui.ACCENT, true);
+            s.body.addView(err, Ui.lpMargins(-1, -2, 0, 0, 0, Ui.dp(c, 14)));
+        }
+        LinearLayout field = new LinearLayout(c);
+        field.setOrientation(LinearLayout.HORIZONTAL);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setBackground(Ui.rounded(Ui.CARD2, Ui.dp(c, 18)));
+        final EditText et = new EditText(c);
+        et.setHint("Digite a senha \uD83D\uDD11");
+        et.setHintTextColor(Ui.INK3);
+        et.setTextColor(Ui.INK);
+        et.setTextSize(19);
+        et.setSingleLine();
+        et.setBackground(null);
+        et.setPadding(Ui.dp(c, 18), 0, Ui.dp(c, 8), 0);
+        final int hidden = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        final int visible = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+        et.setInputType(hidden);
+        et.setTypeface(Fonts.sans);
+        et.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        field.addView(et, new LinearLayout.LayoutParams(0, -1, 1));
+        final TextView eye = Ui.label(c, "Mostrar", Ui.INK2);
+        eye.setGravity(Gravity.CENTER);
+        eye.setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 18), 0);
+        eye.setContentDescription("Mostrar ou ocultar a senha");
+        eye.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean show = et.getInputType() == hidden;
+                int pos = et.getSelectionEnd();
+                et.setInputType(show ? visible : hidden);
+                et.setTypeface(Fonts.sans);
+                et.setSelection(Math.max(0, Math.min(pos, et.length())));
+                eye.setText(show ? "OCULTAR" : "MOSTRAR");
+            }
+        });
+        field.addView(eye, new LinearLayout.LayoutParams(-2, -1));
+        s.body.addView(field, new LinearLayout.LayoutParams(-1, Ui.dp(c, 58)));
+        final Runnable submit = new Runnable() {
+            @Override
+            public void run() {
+                final String v = et.getText().toString();
+                if (v.isEmpty() || answered[0]) return;
+                answered[0] = true;
+                InputMethodManager imm = (InputMethodManager) c.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(et.getWindowToken(), 0);
+                s.dismiss(new Runnable() {
+                    @Override
+                    public void run() {
+                        cb.onText(v);
+                    }
+                });
+            }
+        };
+        et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int id, android.view.KeyEvent e) {
+                submit.run();
+                return true;
+            }
+        });
+        TextView go = Ui.button(c, restricted ? "Liberar" : "Abrir", true, true);
+        go.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                submit.run();
+            }
+        });
+        s.body.addView(go, Ui.lpMargins(-1, -2, 0, Ui.dp(c, 12), 0, 0));
+        TextView note = Ui.text(c, "A senha não é guardada: ela fica só na memória enquanto o app estiver aberto.", 12.5f, Ui.INK3, false);
+        note.setGravity(Gravity.CENTER_HORIZONTAL);
+        s.body.addView(note, Ui.lpMargins(-1, -2, 0, Ui.dp(c, 14), 0, 0));
+        // fechar o painel (voltar ou toque fora) = desistir de abrir
+        s.dialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
+            @Override
+            public void onCancel(DialogInterface d) {
+                if (answered[0]) return;
+                answered[0] = true;
+                cb.onText(null);
+            }
+        });
+        Window w = s.dialog.getWindow();
+        if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        s.show();
+        et.requestFocus();
+    }
+
     /** Lista rolável (ex.: resultados de busca). */
     public static void list(Context c, String title, String subtitle, String[] heads, String[] items, final Ui.MenuCallback cb) {
         final Sheet s = new Sheet(c, title, subtitle);
