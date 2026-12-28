@@ -40,6 +40,9 @@ public class PdfDoc {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ParcelFileDescriptor pfd;
     private PdfRenderer renderer;
+    /** Página mantida aberta: reabrir uma planta a cada movimento obrigaria a interpretá-la toda de novo. */
+    private PdfRenderer.Page held;
+    private int heldIndex = -1;
     public int count;
     public float[] w, h;
     private volatile boolean closed;
@@ -62,6 +65,26 @@ public class PdfDoc {
         return d;
     }
 
+    /** Página pronta para desenhar (o PdfRenderer só aceita uma aberta por vez). */
+    private PdfRenderer.Page page(int i) {
+        if (held != null && heldIndex == i) return held;
+        dropPage();
+        held = renderer.openPage(i);
+        heldIndex = i;
+        return held;
+    }
+
+    private void dropPage() {
+        PdfRenderer.Page p = held;
+        held = null;
+        heldIndex = -1;
+        if (p == null) return;
+        try {
+            p.close();
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Lê os tamanhos das páginas restantes em blocos, sem atrasar a renderização das primeiras. */
     private void sizesFrom(final int start) {
         ex.execute(new Runnable() {
@@ -70,6 +93,7 @@ public class PdfDoc {
                 if (closed || renderer == null) return;
                 boolean changed = false;
                 int end = Math.min(count, start + 25);
+                dropPage();
                 try {
                     for (int i = start; i < end; i++) {
                         PdfRenderer.Page p = renderer.openPage(i);
@@ -177,11 +201,9 @@ public class PdfDoc {
                         c.scale(width / w[index], height / h[index]);
                         c.drawPicture(pages.pics.get(index));
                     } else {
-                        PdfRenderer.Page p = renderer.openPage(index);
                         Matrix m = new Matrix();
                         m.setScale(width / w[index], height / h[index]);
-                        p.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                        p.close();
+                        page(index).render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                     }
                 } catch (Throwable t) {
                     if (bmp != null) bmp.recycle();
@@ -202,8 +224,31 @@ public class PdfDoc {
         public float left, top, width, height; // posição da página na tela (px)
     }
 
-    /** Renderiza o recorte visível da tela em alta resolução (zoom). */
-    public void renderViewport(final int vw, final int vh, final Region[] regions, final Check check, final BitmapCallback cb) {
+    /**
+     * Engrossa em 1 pixel tudo o que é escuro. Plantas usam linhas de espessura
+     * zero, que saem com 1 pixel em qualquer zoom — quase invisível em telas
+     * de alta densidade.
+     */
+    private static Bitmap thicken(Bitmap src) {
+        Bitmap out = null;
+        try {
+            out = Bitmap.createBitmap(src.getWidth(), src.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            c.drawBitmap(src, 0, 0, null);
+            Paint p = new Paint();
+            p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DARKEN));
+            c.drawBitmap(src, 1, 0, p);
+            c.drawBitmap(src, 0, 1, p);
+            src.recycle();
+            return out;
+        } catch (OutOfMemoryError e) {
+            if (out != null) out.recycle();
+            return src;
+        }
+    }
+
+    /** Renderiza um recorte da tela em alta resolução (zoom). */
+    public void renderViewport(final int vw, final int vh, final Region[] regions, final boolean thicken, final Check check, final BitmapCallback cb) {
         ex.execute(new Runnable() {
             @Override
             public void run() {
@@ -236,14 +281,13 @@ public class PdfDoc {
                             c.drawPicture(pages.pics.get(r.page));
                             c.restore();
                         } else {
-                            PdfRenderer.Page p = renderer.openPage(r.page);
                             Matrix m = new Matrix();
                             m.setScale(r.width / w[r.page], r.height / h[r.page]);
                             m.postTranslate(r.left, r.top);
-                            p.render(bmp, clip, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                            p.close();
+                            page(r.page).render(bmp, clip, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                         }
                     }
+                    if (thicken) bmp = thicken(bmp);
                 } catch (Throwable t) {
                     if (bmp != null) bmp.recycle();
                     bmp = null;
@@ -278,6 +322,7 @@ public class PdfDoc {
     }
 
     private void closeNow() {
+        dropPage();
         try {
             if (renderer != null) renderer.close();
         } catch (Exception ignored) {

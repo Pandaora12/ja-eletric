@@ -325,6 +325,8 @@ public class PdfText {
     private final Map<Integer, Object> cache = new HashMap<Integer, Object>();
     private final Map<Integer, byte[]> objStmCache = new HashMap<Integer, byte[]>();
     private final List<Map<String, Object>> pages = new ArrayList<Map<String, Object>>();
+    /** Número do objeto de cada página (-1 quando a página não é um objeto indireto). */
+    private final List<Integer> pageNums = new ArrayList<Integer>();
     public boolean encrypted;
     /** Número do objeto do catálogo (/Root). */
     int rootNum = -1;
@@ -335,6 +337,18 @@ public class PdfText {
 
     byte[] bytes() {
         return data;
+    }
+
+    int pageNum(int i) {
+        return i >= 0 && i < pageNums.size() ? pageNums.get(i) : -1;
+    }
+
+    /** Maior número de objeto encontrado no arquivo. */
+    int maxObjectNumber() {
+        int max = 0;
+        for (Integer k : offsets.keySet()) max = Math.max(max, k);
+        for (Integer k : compressed.keySet()) max = Math.max(max, k);
+        return max;
     }
 
     public PdfText(byte[] data) {
@@ -603,22 +617,24 @@ public class PdfText {
             }
         }
         if (catalog == null) return;
-        walkPages(dict(catalog.get("Pages")), null, null, 0);
+        Object root = catalog.get("Pages");
+        walkPages(dict(root), root instanceof Ref ? ((Ref) root).num : -1, null, null, 0);
     }
 
-    private void walkPages(Map<String, Object> node, Object inheritedRes, Object inheritedBox, int depth) {
+    private void walkPages(Map<String, Object> node, int num, Object inheritedRes, Object inheritedBox, int depth) {
         if (node == null || depth > 64 || pages.size() > 100000) return;
         Object res = node.containsKey("Resources") ? node.get("Resources") : inheritedRes;
         Object box = node.containsKey("MediaBox") ? node.get("MediaBox") : inheritedBox;
         List<Object> kids = array(node.get("Kids"));
         String type = nameOf(node.get("Type"));
         if (kids != null && !"Page".equals(type)) {
-            for (Object k : kids) walkPages(dict(k), res, box, depth + 1);
+            for (Object k : kids) walkPages(dict(k), k instanceof Ref ? ((Ref) k).num : -1, res, box, depth + 1);
         } else {
             Map<String, Object> page = new HashMap<String, Object>(node);
             if (res != null) page.put("Resources", res);
             if (box != null) page.put("MediaBox", box);
             pages.add(page);
+            pageNums.add(num);
         }
     }
 

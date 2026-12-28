@@ -115,7 +115,7 @@ public final class PdfStrip {
 
     // ------------------------------------------------------------------ escrita
 
-    private static byte[] streamObject(Map<String, Object> dict, byte[] data) {
+    static byte[] streamObject(Map<String, Object> dict, byte[] data) {
         StringBuilder sb = new StringBuilder("<<");
         for (Map.Entry<String, Object> e : dict.entrySet()) {
             String k = e.getKey();
@@ -144,7 +144,7 @@ public final class PdfStrip {
         return sb.toString();
     }
 
-    private static void value(StringBuilder sb, Object v) {
+    static void value(StringBuilder sb, Object v) {
         if (v instanceof PdfText.Ref) sb.append(((PdfText.Ref) v).num).append(" 0 R");
         else if (v instanceof PdfText.Name) sb.append('/').append(name(((PdfText.Name) v).v));
         else if (v instanceof PdfText.Str) {
@@ -175,7 +175,7 @@ public final class PdfStrip {
     }
 
     /** Anexa os objetos redefinidos + nova tabela de referências (clássica ou em fluxo). */
-    private static byte[] update(byte[] src, int root, TreeMap<Integer, byte[]> objs) {
+    static byte[] update(byte[] src, int root, TreeMap<Integer, byte[]> objs) {
         int sx = PdfText.lastIndexOf(src, "startxref".getBytes(PdfText.ISO));
         if (sx < 0) return null;
         PdfText.Lexer lx = new PdfText.Lexer(src, sx + 9, Math.min(src.length, sx + 40));

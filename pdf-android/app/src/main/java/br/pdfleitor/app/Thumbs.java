@@ -61,13 +61,17 @@ public final class Thumbs {
             public void run() {
                 Bitmap bmp = null;
                 int pages = -1;
-                File f = new File(dir(c), Files.sha1(uri) + ".png");
+                File f = new File(dir(c), Files.sha1(uri + "#2") + ".png");
+                File flat = null;
                 if (f.exists()) bmp = BitmapFactory.decodeFile(f.getPath());
                 if (bmp == null) {
                     ParcelFileDescriptor pfd = null;
                     PdfRenderer r = null;
                     try {
-                        pfd = c.getContentResolver().openFileDescriptor(Uri.parse(uri), "r");
+                        // com carimbos e assinaturas visíveis, como no leitor
+                        flat = Flat.of(c, Uri.parse(uri), Flat.SYNC_LIMIT);
+                        pfd = flat != null ? ParcelFileDescriptor.open(flat, ParcelFileDescriptor.MODE_READ_ONLY)
+                                : c.getContentResolver().openFileDescriptor(Uri.parse(uri), "r");
                         r = new PdfRenderer(pfd);
                         pages = r.getPageCount();
                         PdfRenderer.Page p = r.openPage(0);
@@ -90,6 +94,7 @@ public final class Thumbs {
                             if (pfd != null) pfd.close();
                         } catch (Exception ignored) {
                         }
+                        if (flat != null) flat.delete();
                     }
                 }
                 final Bitmap result = bmp;

@@ -373,6 +373,9 @@ public class Converter {
     // ------------------------------------------------------------------ PDF
 
     private Result fromPdf(byte[] data, Format target, String base) throws Exception {
+        // carimbos, assinaturas visíveis e campos preenchidos entram na conversão
+        byte[] flat = br.pdfleitor.core.PdfFlatten.apply(data);
+        if (flat != null) data = flat;
         File tmp = new File(Files.tempDir(ctx), "src_" + System.nanoTime() + ".pdf");
         FileOutputStream fos = new FileOutputStream(tmp);
         fos.write(data);

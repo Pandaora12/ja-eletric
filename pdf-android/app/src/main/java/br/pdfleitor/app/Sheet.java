@@ -311,25 +311,52 @@ public class Sheet {
         et.setSingleLine();
         et.setBackground(null);
         et.setPadding(Ui.dp(c, 18), 0, Ui.dp(c, 8), 0);
-        final int hidden = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
-        final int visible = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        et.setInputType(hidden);
-        et.setTypeface(Fonts.sans);
+        // abre no teclado numérico (a maioria das senhas de documentos é CPF, data ou código);
+        // o botão ABC troca para o teclado completo
+        final boolean[] mode = {true, false}; // {numérico, senha visível}
+        final Runnable applyMode = new Runnable() {
+            @Override
+            public void run() {
+                int pos = et.getSelectionEnd();
+                int type;
+                if (mode[0]) type = InputType.TYPE_CLASS_NUMBER | (mode[1] ? 0 : InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+                else type = InputType.TYPE_CLASS_TEXT | (mode[1] ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                et.setInputType(type);
+                et.setTypeface(Fonts.sans);
+                et.setSelection(Math.max(0, Math.min(pos, et.length())));
+            }
+        };
+        applyMode.run();
         et.setImeOptions(EditorInfo.IME_ACTION_DONE);
         field.addView(et, new LinearLayout.LayoutParams(0, -1, 1));
+        final TextView keys = Ui.label(c, "ABC", Ui.INK2);
+        keys.setGravity(Gravity.CENTER);
+        keys.setPadding(Ui.dp(c, 12), 0, Ui.dp(c, 10), 0);
+        keys.setContentDescription("Trocar entre teclado de números e de letras");
+        keys.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mode[0] = !mode[0];
+                applyMode.run();
+                keys.setText(mode[0] ? "ABC" : "123");
+                InputMethodManager imm = (InputMethodManager) c.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.restartInput(et);
+                    imm.showSoftInput(et, 0);
+                }
+            }
+        });
+        field.addView(keys, new LinearLayout.LayoutParams(-2, -1));
         final TextView eye = Ui.label(c, "Mostrar", Ui.INK2);
         eye.setGravity(Gravity.CENTER);
-        eye.setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 18), 0);
+        eye.setPadding(Ui.dp(c, 10), 0, Ui.dp(c, 18), 0);
         eye.setContentDescription("Mostrar ou ocultar a senha");
         eye.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                boolean show = et.getInputType() == hidden;
-                int pos = et.getSelectionEnd();
-                et.setInputType(show ? visible : hidden);
-                et.setTypeface(Fonts.sans);
-                et.setSelection(Math.max(0, Math.min(pos, et.length())));
-                eye.setText(show ? "OCULTAR" : "MOSTRAR");
+                mode[1] = !mode[1];
+                applyMode.run();
+                eye.setText(mode[1] ? "OCULTAR" : "MOSTRAR");
             }
         });
         field.addView(eye, new LinearLayout.LayoutParams(-2, -1));
@@ -378,9 +405,17 @@ public class Sheet {
             }
         });
         Window w = s.dialog.getWindow();
-        if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         s.show();
         et.requestFocus();
+        // garante o teclado aberto mesmo quando o sistema ignora o pedido da janela
+        et.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                InputMethodManager imm = (InputMethodManager) c.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null && et.isAttachedToWindow()) imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT);
+            }
+        }, 250);
     }
 
     /** Lista rolável (ex.: resultados de busca). */

@@ -207,10 +207,15 @@ public class ViewerActivity extends Activity {
                     srcFormat = f;
                     if (f == Format.PDF) {
                         step("Abrindo o PDF…");
+                        // carimbos e assinaturas visíveis (gov.br, certificados) entram numa cópia de exibição
+                        File flat = size <= Flat.SYNC_LIMIT ? flatCopy(uri, Flat.SYNC_LIMIT) : null;
+                        final Uri show = flat != null ? Uri.fromFile(flat) : uri;
+                        final boolean later = size > Flat.SYNC_LIMIT && size <= Flat.MAX;
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                start(uri, stored);
+                                start(show, stored);
+                                if (later) flattenLater(uri);
                             }
                         });
                         return;
@@ -393,6 +398,64 @@ public class ViewerActivity extends Activity {
         });
     }
 
+    /** Cópia de exibição com as anotações desenhadas (null se o PDF não tem nenhuma). */
+    private File flatCopy(Uri uri, long limit) {
+        File f = Flat.of(this, uri, limit);
+        if (f != null) {
+            synchronized (privateFiles) {
+                privateFiles.add(f);
+            }
+        }
+        return f;
+    }
+
+    /** PDF grande: abre na hora e, se houver carimbos ou assinaturas, troca pela cópia de exibição. */
+    private void flattenLater(final Uri uri) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final File flat = flatCopy(uri, Flat.MAX);
+                if (flat == null) return;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || unlocked) {
+                            flat.delete();
+                            return;
+                        }
+                        final Uri fu = Uri.fromFile(flat);
+                        PdfDoc.open(ViewerActivity.this, fu, new PdfDoc.OpenCallback() {
+                            @Override
+                            public void onOpened(PdfDoc d) {
+                                if (isFinishing() || doc == null || d.count != doc.count) {
+                                    d.close();
+                                    return;
+                                }
+                                PdfDoc old = doc;
+                                doc = d;
+                                d.onSizesChanged = old.onSizesChanged;
+                                pdfView.replaceDocument(d);
+                                old.close();
+                                openUri = fu;
+                                textIndex = null;
+                            }
+
+                            @Override
+                            public void onError(String message) {
+                            }
+
+                            @Override
+                            public void onLocked() {
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
     /** PDF protegido: pede a senha e abre uma cópia temporária, apagada ao fechar. */
     private void unlockPdf(final Uri uri) {
         if (unlocked) {
@@ -411,6 +474,11 @@ public class ViewerActivity extends Activity {
                     }
                     Unlock.open(ViewerActivity.this, data, name, plain, false);
                     data = null;
+                    // a cópia aberta também recebe carimbos e assinaturas visíveis
+                    if (plain.length() <= Flat.MAX) {
+                        File flat = flatCopy(Uri.fromFile(plain), Flat.MAX);
+                        if (flat != null && (!plain.delete() || !flat.renameTo(plain))) Files.copyFile(flat, plain);
+                    }
                     step("Senha aceita. Abrindo…");
                     runOnUiThread(new Runnable() {
                         @Override
